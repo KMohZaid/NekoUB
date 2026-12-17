@@ -1,7 +1,9 @@
 import asyncio
+from html import escape
 from unicodedata import category
 
 from pyrogram import Client
+from pyrogram.enums import ParseMode
 from pyrogram.errors import RPCError
 from pyrogram.types import Message
 from sqlalchemy.exc import SQLAlchemyError
@@ -66,18 +68,22 @@ class NamePlugin(Plugin):
             return
 
         store = ctx.get_config("ACCESS_STORE")
+        error_message = None
+        restored_name = None
         try:
             async with self._lock:
                 if not first_name:
                     saved = await store.get_saved_profile_name(ctx.actor_id)
                     if saved is None:
-                        response = "No saved name to restore."
+                        error_message = "No saved name to restore."
                     elif await client.update_profile(
                         first_name=saved.first_name, last_name=saved.last_name or ""
                     ):
-                        response = "Restored your saved profile name."
+                        restored_name = " ".join(
+                            part for part in (saved.first_name, saved.last_name) if part
+                        )
                     else:
-                        response = "Telegram could not restore your saved name."
+                        error_message = "Telegram could not restore your saved name."
                 else:
                     current = await client.get_me()
                     if not permanent:
@@ -87,16 +93,36 @@ class NamePlugin(Plugin):
                     if current.first_name != first_name and not await client.update_profile(
                         first_name=first_name
                     ):
-                        response = "Telegram could not update your first name."
+                        error_message = "Telegram could not update your first name."
                     elif permanent:
                         await store.clear_saved_profile_name(current.id)
-                        response = f"Set your first name permanently to {first_name}."
-                    else:
-                        response = f"Set your first name to {first_name}."
         except RPCError as error:
-            response = f"Telegram could not update your profile. {error}"
+            error_message = f"Telegram could not update your profile. {error}"
         except SQLAlchemyError:
             logger.exception("Could not access the saved profile name")
-            response = "Could not access your saved name. Retry the command."
+            error_message = "Could not access your saved name. Retry the command."
 
-        await ctx.edit(response, message=message)
+        if error_message is not None:
+            await ctx.edit(error_message, message=message)
+            return
+
+        if restored_name is not None:
+            response = f"Restored name: <code>{escape(restored_name)}</code>"
+            parse_mode = ParseMode.HTML
+        else:
+            response = (
+                f"Set your first name permanently to {first_name}."
+                if permanent
+                else f"Set your first name to {first_name}."
+            )
+            parse_mode = ParseMode.DISABLED
+
+        try:
+            if await message.react("👍"):
+                if restored_name is not None:
+                    await ctx.send(response, reply_to=message, parse_mode=parse_mode)
+                return
+        except RPCError:
+            pass
+
+        await ctx.edit(response, message=message, parse_mode=parse_mode)
