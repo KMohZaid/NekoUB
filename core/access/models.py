@@ -1,4 +1,4 @@
-"""Database models for delegated userbot access."""
+"""Database models for persistent userbot state."""
 
 from sqlalchemy import BigInteger, PrimaryKeyConstraint, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -29,6 +29,14 @@ class IgnoreChat(Base):
 
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class SavedProfileName(Base):
+    __tablename__ = "saved_profile_names"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    first_name: Mapped[str] = mapped_column(Text)
+    last_name: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class AllowedCommand(Base):

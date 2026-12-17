@@ -132,6 +132,8 @@ Uses a configurable search endpoint (defaults to a You.com-compatible API).
 - **`.kill`** - Stop all currently running `.exec` / `.eval` tasks
 - **`.info`** - Get info about the current chat, or the sender of the replied message (no phone numbers)
 - **`.id`** - Show chat ID, user ID and media file IDs of the replied message
+- **`.name Zaidu 🛸`** - Set your first name and save your original first and last names
+  - Use `.name` to restore the saved names or `.name -p Zaidu 🛸` to set a permanent first name and clear the backup
 - **`.json`** - Export the replied message as a JSON file
 - **`.save`** - Save the replied message to Saved Messages (forward, falls back to copy)
 - **`.sg`** - Look up a user's past names and usernames via SangMata (alias: `.sangmata`)

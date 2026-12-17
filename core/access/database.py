@@ -1,4 +1,4 @@
-"""PostgreSQL-backed delegated access storage."""
+"""PostgreSQL-backed userbot storage."""
 
 from __future__ import annotations
 
@@ -7,10 +7,11 @@ from contextlib import asynccontextmanager
 from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
-from .models import AllowedCommand, Base, IgnoreChat, ShareUser, Sudoer
+from .models import AllowedCommand, Base, IgnoreChat, SavedProfileName, ShareUser, Sudoer
 
 
 def normalize_async_url(database_url: str) -> str:
@@ -97,6 +98,26 @@ class AccessStore:
             raise RuntimeError("AccessStore.initialize() must be called first")
         async with self._sessions() as session:
             yield session
+
+    async def get_saved_profile_name(self, user_id: int) -> SavedProfileName | None:
+        async with self._session() as session:
+            return await session.get(SavedProfileName, user_id)
+
+    async def save_original_profile_name(
+        self, user_id: int, first_name: str, last_name: str | None
+    ) -> None:
+        async with self._session() as session, session.begin():
+            await session.execute(
+                insert(SavedProfileName)
+                .values(user_id=user_id, first_name=first_name, last_name=last_name)
+                .on_conflict_do_nothing(index_elements=[SavedProfileName.user_id])
+            )
+
+    async def clear_saved_profile_name(self, user_id: int) -> None:
+        async with self._session() as session, session.begin():
+            await session.execute(
+                delete(SavedProfileName).where(SavedProfileName.user_id == user_id)
+            )
 
     async def is_sudoer(self, user_id: int) -> bool:
         async with self._session() as session:
