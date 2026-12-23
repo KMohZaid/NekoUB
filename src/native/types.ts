@@ -202,6 +202,19 @@ export type ForegroundServiceAction =
   | 'reconnect'
   | 'stop_requested';
 
+export interface BackgroundDiagnostics {
+  fgServiceRunning: boolean;
+  batteryOptimizationIgnored: boolean;
+  wakeLockHeld: boolean;
+  wifiLockHeld: boolean;
+  powerSaveMode: boolean;
+  /** ConnectivityManager.RESTRICT_BACKGROUND_STATUS_* (1=disabled, 2=whitelisted, 3=enabled) */
+  restrictBackgroundStatus: number;
+  headlessTaskId: number;
+  bgTimersActive: boolean;
+  transportMode: 'tcp' | 'websocket';
+}
+
 export interface IForegroundServiceBridge {
   readonly isAvailable: boolean;
 
@@ -222,6 +235,9 @@ export interface IForegroundServiceBridge {
 
   /** Open Android's system dialog requesting battery optimization exemption. */
   requestBatteryOptimizationExemption(): Promise<void>;
+
+  /** Query live Android background keep-alive diagnostics (WakeLock, Battery Saver, HeadlessJS, etc.). */
+  getBackgroundDiagnostics?(): Promise<BackgroundDiagnostics>;
 
   /**
    * Acquire a command-scoped PARTIAL_WAKE_LOCK (with safety timeout, default 120s)

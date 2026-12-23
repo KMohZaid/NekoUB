@@ -6,19 +6,33 @@ import { Platform } from 'react-native';
 export interface RnPlatformOptions {
   onLog?: (level: number, tag: string, message: string) => void;
   defaultLogLevel?: number;
+  /** Optional NetInfo override for deterministic Vitest unit tests. */
+  netInfoSubscribe?: (listener: (state: NetInfoMinimalState) => void) => () => void;
+}
+
+export interface NetInfoMinimalState {
+  isConnected: boolean | null;
+  isInternetReachable: boolean | null;
+  type: NetInfoStateType;
 }
 
 /**
  * React Native Android implementation of @mtcute/core's `ICorePlatform`.
  *
- * - Wires `@react-native-community/netinfo` into `onNetworkChanged` with an
- *   offline -> online bounce whenever Android switches between WiFi and Cellular,
- *   ensuring dead NATted WebSockets reconnect immediately instead of hanging 135s.
+ * - Wires `@react-native-community/netinfo` into `onNetworkChanged` with strict
+ *   state-transition filtering:
+ *     * NEVER calls `fn(true)` on the initial subscription callback or on redundant
+ *       online -> online updates (e.g. 5G <-> 4G cellular generation changes), which
+ *       would otherwise force `SessionConnection.notifyNetworkChanged(true)` to tear
+ *       down a healthy live MTProto socket mid-RPC.
+ *     * Only bounces `offline -> online` on genuine interface changes (e.g. WiFi <-> Cellular)
+ *       so stale NAT mappings recover immediately.
  * - Normalizes `file://` URIs via `expo-file-system` so `uploadFile` / `sendMedia`
  *   accept local Android cache file paths directly.
  */
 export class RnPlatform implements ICorePlatform {
   private online = true;
+  private initialized = false;
   private lastType: NetInfoStateType | null = null;
   private readonly exitListeners = new Set<() => void>();
 
@@ -84,33 +98,72 @@ export class RnPlatform implements ICorePlatform {
 
   onNetworkChanged(fn: (connected: boolean) => void): () => void {
     let bounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const subscribe =
+      this.options.netInfoSubscribe ??
+      ((cb: (state: NetInfoMinimalState) => void) =>
+        NetInfo.addEventListener((state) => {
+          cb({
+            isConnected: state.isConnected,
+            isInternetReachable: state.isInternetReachable,
+            type: state.type,
+          });
+        }));
 
-    const unsubscribe = NetInfo.addEventListener((state) => {
+    const unsubscribe = subscribe((state) => {
+      // Treat `isConnected === true` as online unless explicitly marked unreachable (`false`),
+      // ignoring transient `unknown` startup states before Android resolves the active network.
+      if (state.type === 'unknown' && state.isConnected === null) {
+        return;
+      }
       const nextOnline = Boolean(state.isConnected && state.isInternetReachable !== false);
+
+      if (!this.initialized) {
+        this.initialized = true;
+        const prevOnline = this.online;
+        this.online = nextOnline;
+        this.lastType = state.type;
+        // Only notify mtcute on initial snapshot if actually offline; never tear down
+        // a freshly established socket with a spurious `fn(true)`.
+        if (prevOnline !== nextOnline) {
+          fn(nextOnline);
+        }
+        return;
+      }
+
+      const prevOnline = this.online;
+      const prevType = this.lastType;
       const transportSwitched =
         nextOnline &&
-        this.online &&
-        this.lastType !== null &&
-        this.lastType !== state.type;
+        prevOnline &&
+        prevType !== null &&
+        prevType !== 'unknown' &&
+        prevType !== 'none' &&
+        state.type !== 'unknown' &&
+        state.type !== 'none' &&
+        prevType !== state.type;
 
       this.online = nextOnline;
       this.lastType = state.type;
 
-      if (bounceTimer) {
-        clearTimeout(bounceTimer);
-        bounceTimer = null;
-      }
-
       if (transportSwitched) {
-        // Bounce offline -> online so mtcute immediately drops stale NAT sockets
+        if (bounceTimer) {
+          clearTimeout(bounceTimer);
+          bounceTimer = null;
+        }
+        // Bounce offline -> online so mtcute drops stale NAT sockets across WiFi <-> Cellular
         fn(false);
         bounceTimer = setTimeout(() => {
           bounceTimer = null;
           if (this.online) fn(true);
         }, 250);
-      } else {
+      } else if (prevOnline !== nextOnline) {
+        if (bounceTimer) {
+          clearTimeout(bounceTimer);
+          bounceTimer = null;
+        }
         fn(nextOnline);
       }
+      // Otherwise: redundant online -> online (e.g. 5G <-> 4G or capabilities update) -> NO-OP!
     });
 
     return () => {

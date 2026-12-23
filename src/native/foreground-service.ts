@@ -1,4 +1,7 @@
+import { isAndroidBackgroundTimersInstalled } from '../platform/rn/bg-timers';
+import { getActiveTransportMode } from '../platform/rn/tcp-transport';
 import type {
+  BackgroundDiagnostics,
   ForegroundServiceAction,
   ForegroundServiceStartOptions,
   IForegroundServiceBridge,
@@ -16,6 +19,15 @@ interface RawNekoForegroundModule {
   updateNotification(title: string, text: string): Promise<void>;
   isBatteryOptimizationIgnored(): Promise<boolean>;
   requestBatteryOptimizationExemption(): Promise<void>;
+  getBackgroundDiagnostics?(): Promise<{
+    fgServiceRunning?: boolean;
+    batteryOptimizationIgnored?: boolean;
+    wakeLockHeld?: boolean;
+    wifiLockHeld?: boolean;
+    powerSaveMode?: boolean;
+    restrictBackgroundStatus?: number;
+    headlessTaskId?: number;
+  }>;
   acquireCommandWakeLock(tag: string, timeoutMs: number): Promise<void>;
   releaseCommandWakeLock(tag: string): Promise<void>;
   setAutoStartOnBoot?(enabled: boolean): Promise<void>;
@@ -100,6 +112,53 @@ export function createForegroundServiceBridge(): IForegroundServiceBridge {
     async requestBatteryOptimizationExemption(): Promise<void> {
       if (!env) return;
       await env.mod.requestBatteryOptimizationExemption();
+    },
+
+    async getBackgroundDiagnostics(): Promise<BackgroundDiagnostics> {
+      const bgTimersActive = isAndroidBackgroundTimersInstalled();
+      const transportMode = getActiveTransportMode();
+      if (!env) {
+        return {
+          fgServiceRunning: false,
+          batteryOptimizationIgnored: true,
+          wakeLockHeld: false,
+          wifiLockHeld: false,
+          powerSaveMode: false,
+          restrictBackgroundStatus: 1,
+          headlessTaskId: -1,
+          bgTimersActive,
+          transportMode,
+        };
+      }
+      if (typeof env.mod.getBackgroundDiagnostics === 'function') {
+        const raw = await env.mod.getBackgroundDiagnostics();
+        return {
+          fgServiceRunning: Boolean(raw?.fgServiceRunning),
+          batteryOptimizationIgnored: raw?.batteryOptimizationIgnored ?? true,
+          wakeLockHeld: Boolean(raw?.wakeLockHeld),
+          wifiLockHeld: Boolean(raw?.wifiLockHeld),
+          powerSaveMode: Boolean(raw?.powerSaveMode),
+          restrictBackgroundStatus: raw?.restrictBackgroundStatus ?? 1,
+          headlessTaskId: raw?.headlessTaskId ?? -1,
+          bgTimersActive,
+          transportMode,
+        };
+      }
+      const [fgServiceRunning, batteryOptimizationIgnored] = await Promise.all([
+        env.mod.isRunning().catch(() => false),
+        env.mod.isBatteryOptimizationIgnored().catch(() => true),
+      ]);
+      return {
+        fgServiceRunning,
+        batteryOptimizationIgnored,
+        wakeLockHeld: false,
+        wifiLockHeld: false,
+        powerSaveMode: false,
+        restrictBackgroundStatus: 1,
+        headlessTaskId: -1,
+        bgTimersActive,
+        transportMode,
+      };
     },
 
     async acquireCommandWakeLock(

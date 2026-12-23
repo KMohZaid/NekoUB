@@ -142,6 +142,11 @@ export function createNativeBgTimers(deps: BgTimerRuntimeDeps): {
   };
 }
 
+/** Check whether Android native background timers were successfully installed. */
+export function isAndroidBackgroundTimersInstalled(): boolean {
+  return installed;
+}
+
 /**
  * Install native background timers onto `globalThis` once on Android.
  * Safe no-op on non-Android hosts (Node, Vitest, Web, iOS).

@@ -1004,6 +1004,9 @@ export function createStickerPlugin(): Plugin {
   let refreshIntervalTimer: ReturnType<typeof setInterval> | null = null;
   let refreshRunning = false;
   let hostRef: PluginHostContext | null = null;
+  // Track sticker docIds already attempted in this session so unverifiable items
+  // don't cause repeated background download loops on every startup/refresh.
+  const attemptedDocIds = new Set<string>();
 
   // --- KV cache helpers backed by `StickerIndexStore` ---
 
@@ -1522,6 +1525,7 @@ export function createStickerPlugin(): Plugin {
         }
 
         const fp = await fingerprintStickerOnClient(client, mediaBridge, st);
+        attemptedDocIds.add(docId);
         return {
           packId,
           documentId: docId,
@@ -1676,7 +1680,10 @@ export function createStickerPlugin(): Plugin {
           continue;
         }
         const items = await store.getPackItems(stored.packId);
-        if (items.length !== pack.count || items.some((i) => !i.verified)) {
+        const hasRetryableUnverified = items.some(
+          (i) => !i.verified && !attemptedDocIds.has(i.documentId),
+        );
+        if (items.length !== pack.count || hasRetryableUnverified) {
           needing.push(pack);
         }
       }
@@ -2313,6 +2320,8 @@ export function createStickerPlugin(): Plugin {
       if (refreshDelayTimer) clearTimeout(refreshDelayTimer);
       if (refreshIntervalTimer) clearInterval(refreshIntervalTimer);
 
+      // Delay initial index refresh (45s) so startup & immediate user commands have
+      // zero media-download contention on the MTProto connection.
       refreshDelayTimer = setTimeout(() => {
         void runScheduledIndexRefresh();
         if (pluginActive) {
@@ -2320,7 +2329,7 @@ export function createStickerPlugin(): Plugin {
             void runScheduledIndexRefresh();
           }, INDEX_REFRESH_INTERVAL_MS);
         }
-      }, 3_000);
+      }, 45_000);
     },
 
     onDisable() {

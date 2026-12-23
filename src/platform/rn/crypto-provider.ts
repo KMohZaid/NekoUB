@@ -136,26 +136,63 @@ export class RnCryptoProvider implements ICryptoProvider {
     const blockInput = new Uint8Array(16);
     let ksPos = 16;
 
-    const incrementCounter = (): void => {
-      for (let i = 15; i >= 0; i--) {
-        counter[i] = (counter[i] + 1) & 0xff;
-        if (counter[i] !== 0) break;
+    const nextBlock = (): void => {
+      // encryptBlock mutates its input buffer in place, so copy counter first
+      blockInput.set(counter);
+      keystream.set(aesUnsafe.encryptBlock(encKey, blockInput));
+      for (let c = 15; c >= 0; c--) {
+        const next = (counter[c] + 1) & 0xff;
+        counter[c] = next;
+        if (next !== 0) break;
       }
+      ksPos = 0;
     };
 
     return {
       process(data: Uint8Array): Uint8Array {
-        const out = new Uint8Array(data.length);
-        for (let i = 0; i < data.length; i++) {
-          if (ksPos === 16) {
-            // encryptBlock mutates its input buffer in place, so always copy counter first
-            blockInput.set(counter);
-            keystream.set(aesUnsafe.encryptBlock(encKey, blockInput));
-            incrementCounter();
-            ksPos = 0;
-          }
+        const len = data.length;
+        const out = new Uint8Array(len);
+        let i = 0;
+
+        // Finish any partial keystream block remaining from a previous odd-sized call
+        while (i < len && ksPos < 16) {
           out[i] = data[i] ^ keystream[ksPos++];
+          i++;
         }
+
+        // Fast path: full 16-byte blocks with zero per-byte branch checks
+        const fullEnd = len - 15;
+        while (i < fullEnd) {
+          nextBlock();
+          out[i] = data[i] ^ keystream[0];
+          out[i + 1] = data[i + 1] ^ keystream[1];
+          out[i + 2] = data[i + 2] ^ keystream[2];
+          out[i + 3] = data[i + 3] ^ keystream[3];
+          out[i + 4] = data[i + 4] ^ keystream[4];
+          out[i + 5] = data[i + 5] ^ keystream[5];
+          out[i + 6] = data[i + 6] ^ keystream[6];
+          out[i + 7] = data[i + 7] ^ keystream[7];
+          out[i + 8] = data[i + 8] ^ keystream[8];
+          out[i + 9] = data[i + 9] ^ keystream[9];
+          out[i + 10] = data[i + 10] ^ keystream[10];
+          out[i + 11] = data[i + 11] ^ keystream[11];
+          out[i + 12] = data[i + 12] ^ keystream[12];
+          out[i + 13] = data[i + 13] ^ keystream[13];
+          out[i + 14] = data[i + 14] ^ keystream[14];
+          out[i + 15] = data[i + 15] ^ keystream[15];
+          i += 16;
+          ksPos = 16;
+        }
+
+        // Trailing partial block (< 16 bytes)
+        if (i < len) {
+          nextBlock();
+          while (i < len) {
+            out[i] = data[i] ^ keystream[ksPos++];
+            i++;
+          }
+        }
+
         return out;
       },
     };
@@ -164,50 +201,61 @@ export class RnCryptoProvider implements ICryptoProvider {
   /**
    * MTProto AES-256-IGE built over single-block AES-256-ECB.
    * iv = iv1 (16B previous ciphertext y_{i-1}) || iv2 (16B previous plaintext x_{i-1}).
+   * Lazily expands only the encryption or decryption key schedule (halving per-packet
+   * key expansion cost on Hermes) and performs zero per-block subarray allocations.
    */
   createAesIge(key: Uint8Array, iv: Uint8Array): IEncryptionScheme {
-    const encKey = aesUnsafe.expandKeyLE(key);
-    const decKey = aesUnsafe.expandKeyDecLE(key);
+    const keyCopy = new Uint8Array(key);
+    let encKey: Uint32Array | null = null;
+    let decKey: Uint32Array | null = null;
     const initIv1 = iv.slice(0, 16);
     const initIv2 = iv.slice(16, 32);
 
     return {
       encrypt(data: Uint8Array): Uint8Array {
-        if (data.length % 16 !== 0) {
-          throw new Error(`AES-IGE encrypt input length (${data.length}) must be a multiple of 16`);
+        const len = data.length;
+        if (len % 16 !== 0) {
+          throw new Error(`AES-IGE encrypt input length (${len}) must be a multiple of 16`);
         }
-        const out = new Uint8Array(data.length);
+        if (!encKey) encKey = aesUnsafe.expandKeyLE(keyCopy);
+        const out = new Uint8Array(len);
         const iv1 = new Uint8Array(initIv1);
         const iv2 = new Uint8Array(initIv2);
         const tmp = new Uint8Array(16);
 
-        for (let i = 0; i < data.length; i += 16) {
-          const x = data.subarray(i, i + 16);
-          for (let j = 0; j < 16; j++) tmp[j] = x[j] ^ iv1[j];
+        for (let i = 0; i < len; i += 16) {
+          for (let j = 0; j < 16; j++) tmp[j] = data[i + j] ^ iv1[j];
           const y = aesUnsafe.encryptBlock(encKey, tmp);
-          for (let j = 0; j < 16; j++) out[i + j] = y[j] ^ iv2[j];
-          iv2.set(x);
-          iv1.set(out.subarray(i, i + 16));
+          for (let j = 0; j < 16; j++) {
+            const c = y[j] ^ iv2[j];
+            out[i + j] = c;
+            iv2[j] = data[i + j];
+            iv1[j] = c;
+          }
         }
         return out;
       },
 
       decrypt(data: Uint8Array): Uint8Array {
-        if (data.length % 16 !== 0) {
-          throw new Error(`AES-IGE decrypt input length (${data.length}) must be a multiple of 16`);
+        const len = data.length;
+        if (len % 16 !== 0) {
+          throw new Error(`AES-IGE decrypt input length (${len}) must be a multiple of 16`);
         }
-        const out = new Uint8Array(data.length);
+        if (!decKey) decKey = aesUnsafe.expandKeyDecLE(keyCopy);
+        const out = new Uint8Array(len);
         const iv1 = new Uint8Array(initIv1);
         const iv2 = new Uint8Array(initIv2);
         const tmp = new Uint8Array(16);
 
-        for (let i = 0; i < data.length; i += 16) {
-          const y = data.subarray(i, i + 16);
-          for (let j = 0; j < 16; j++) tmp[j] = y[j] ^ iv2[j];
+        for (let i = 0; i < len; i += 16) {
+          for (let j = 0; j < 16; j++) tmp[j] = data[i + j] ^ iv2[j];
           const x = aesUnsafe.decryptBlock(decKey, tmp);
-          for (let j = 0; j < 16; j++) out[i + j] = x[j] ^ iv1[j];
-          iv1.set(y);
-          iv2.set(out.subarray(i, i + 16));
+          for (let j = 0; j < 16; j++) {
+            const p = x[j] ^ iv1[j];
+            out[i + j] = p;
+            iv1[j] = data[i + j];
+            iv2[j] = p;
+          }
         }
         return out;
       },

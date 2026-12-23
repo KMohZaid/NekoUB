@@ -63,6 +63,7 @@ export class NekoEngine implements INekoEngine {
   private readonly snapshotListeners = new Set<(snapshot: EngineSnapshot) => void>();
   private readonly clientUnsubscribers: Array<() => void> = [];
   private serviceActionUnsub: (() => void) | null = null;
+  private dialogsWarmupTimer: ReturnType<typeof setTimeout> | null = null;
   private startPromise: Promise<void> | null = null;
 
   readonly stores: INekoStores;
@@ -168,9 +169,17 @@ export class NekoEngine implements INekoEngine {
       this.account = me;
       this.log('INFO', 'engine', `MTProto updates loop active (DC ${me.dcId}, ID ${me.id})`);
 
-      // Non-blocking warm-up of recent dialogs so supergroup/channel access hashes
-      // are cached in SQLite peers table for instant command handling & edits.
-      void this.userClient.getDialogs({ limit: 50 }).catch(() => {});
+      // Deferred warm-up of recent dialogs (5s after boot) so supergroup/channel
+      // access hashes are cached without contending with initial updates startup.
+      if (this.dialogsWarmupTimer) {
+        clearTimeout(this.dialogsWarmupTimer);
+      }
+      this.dialogsWarmupTimer = setTimeout(() => {
+        this.dialogsWarmupTimer = null;
+        if (this.currentState === 'running' && this.userClient?.isConnected) {
+          void this.userClient.getDialogs({ limit: 30 }).catch(() => {});
+        }
+      }, 5_000);
 
       // Auto-fill Sticker default `stickersetBase` from Telegram profile when unset
       const updatedConfig = await this.stores.settings.applyAccountDefaults(me);
@@ -227,6 +236,24 @@ export class NekoEngine implements INekoEngine {
         `✨ NekoUB is now online as ${me.displayName} (${loaded}/${total} plugins loaded)`,
       );
 
+      // Log live Android background keep-alive diagnostics once started
+      if (typeof this.native.foregroundService.getBackgroundDiagnostics === 'function') {
+        void this.native.foregroundService
+          .getBackgroundDiagnostics()
+          .then((diag) => {
+            const parts = [
+              `transport=${diag.transportMode.toUpperCase()}`,
+              `bgTimers=${diag.bgTimersActive ? 'native' : 'js'}`,
+              `headless=${diag.headlessTaskId > 0 ? `#${diag.headlessTaskId}` : 'off'}`,
+              `wakeLock=${diag.wakeLockHeld ? 'held' : 'off'}`,
+              `battery=${diag.batteryOptimizationIgnored ? 'exempt' : 'restricted'}`,
+              `powerSaver=${diag.powerSaveMode ? 'ON' : 'off'}`,
+            ];
+            this.log('INFO', 'bg-health', parts.join(' • '));
+          })
+          .catch(() => {});
+      }
+
       await this.updateServiceNotification();
       this.emitSnapshot();
     } catch (err) {
@@ -249,6 +276,10 @@ export class NekoEngine implements INekoEngine {
 
     this.log('INFO', 'engine', 'Stopping NekoUB...');
     this.logBus.stopTelegramForwarding();
+    if (this.dialogsWarmupTimer) {
+      clearTimeout(this.dialogsWarmupTimer);
+      this.dialogsWarmupTimer = null;
+    }
 
     await this.taskRegistry.killAll();
     await this.pluginManager.deactivateAll();

@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 class NekoForegroundService : Service() {
@@ -21,9 +22,15 @@ class NekoForegroundService : Service() {
     private var keepAliveWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = WeakReference(this)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstance = WeakReference(this)
         when (intent?.action) {
             ACTION_STOP -> {
                 actionListener?.invoke("stop_requested")
@@ -31,22 +38,8 @@ class NekoForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_NOTIFICATION_DISMISSED -> {
-                // Android 14+ allows swiping ongoing FGS notifications; immediately re-post
-                // silently while the userbot is running so the status notification stays pinned.
                 if (running.get()) {
-                    try {
-                        ensureChannel(latestChannelName)
-                        val notification = buildNotification(latestTitle, latestText)
-                        try {
-                            startForegroundCompat(notification)
-                        } catch (_: Throwable) {
-                            // Fall through to NotificationManager.notify
-                        }
-                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                        nm.notify(NOTIFICATION_ID, notification)
-                    } catch (_: Throwable) {
-                        // Best effort
-                    }
+                    repostSelfNotification()
                 }
                 return START_STICKY
             }
@@ -77,8 +70,8 @@ class NekoForegroundService : Service() {
                 latestChannelName = channelName
                 latestKeepWakeLock = keepWakeLock
 
-                ensureChannel(channelName)
-                val notification = buildNotification(title, text)
+                ensureChannel(this, channelName)
+                val notification = buildNotification(this, title, text)
                 startForegroundCompat(notification)
                 updateKeepAliveLocks(keepWakeLock)
 
@@ -94,24 +87,35 @@ class NekoForegroundService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Keep foreground service & notification alive even if user swipes app from Recents
         if (running.get()) {
-            try {
-                ensureChannel(latestChannelName)
-                val notification = buildNotification(latestTitle, latestText)
-                startForegroundCompat(notification)
-            } catch (_: Throwable) {
-                // Best effort
-            }
+            repostSelfNotification()
         }
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         releaseKeepAliveLocks()
+        activeInstance = null
         val wasRunning = running.getAndSet(false)
         if (wasRunning) {
             actionListener?.invoke("stopped")
         }
         super.onDestroy()
+    }
+
+    private fun repostSelfNotification() {
+        try {
+            ensureChannel(this, latestChannelName)
+            val notification = buildNotification(this, latestTitle, latestText)
+            try {
+                startForegroundCompat(notification)
+            } catch (_: Throwable) {
+                // Fall through to NotificationManager.notify
+            }
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, notification)
+        } catch (_: Throwable) {
+            // Best effort
+        }
     }
 
     private fun stopSelfClean() {
@@ -142,93 +146,10 @@ class NekoForegroundService : Service() {
         }
     }
 
-    private fun ensureChannel(channelName: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val existing = nm.getNotificationChannel(CHANNEL_ID)
-            if (existing == null || existing.name?.toString() != channelName) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    channelName,
-                    NotificationManager.IMPORTANCE_LOW,
-                ).apply {
-                    description = "Keeps the NekoUB Telegram userbot connected in the background"
-                    setShowBadge(false)
-                    enableLights(false)
-                    enableVibration(false)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                }
-                nm.createNotificationChannel(channel)
-            }
-        }
-    }
-
-    private fun resolveSmallIcon(): Int {
-        val customIcon = resources.getIdentifier("ic_stat_nekoub", "drawable", packageName)
-        if (customIcon != 0) return customIcon
-        val appIcon = applicationInfo.icon
-        if (appIcon != 0) return appIcon
-        return android.R.drawable.stat_notify_sync
-    }
-
-    private fun buildNotification(title: String, text: String): Notification {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val contentPendingIntent = launchIntent?.let {
-            PendingIntent.getActivity(this, 100, it, piFlags)
-        }
-
-        val reconnectIntent = Intent(this, NekoForegroundService::class.java).apply {
-            action = ACTION_RECONNECT
-        }
-        val reconnectPendingIntent = PendingIntent.getService(this, 101, reconnectIntent, piFlags)
-
-        val stopIntent = Intent(this, NekoForegroundService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPendingIntent = PendingIntent.getService(this, 102, stopIntent, piFlags)
-
-        val dismissedIntent = Intent(this, NekoForegroundService::class.java).apply {
-            action = ACTION_NOTIFICATION_DISMISSED
-        }
-        val dismissedPendingIntent = PendingIntent.getService(this, 103, dismissedIntent, piFlags)
-
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(resolveSmallIcon())
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setShowWhen(false)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setDeleteIntent(dismissedPendingIntent)
-            .apply {
-                if (contentPendingIntent != null) {
-                    setContentIntent(contentPendingIntent)
-                }
-            }
-            .addAction(0, "Reconnect", reconnectPendingIntent)
-            .addAction(0, "Stop", stopPendingIntent)
-            .build()
-
-        notification.flags = notification.flags or
-            Notification.FLAG_ONGOING_EVENT or
-            Notification.FLAG_NO_CLEAR
-
-        return notification
-    }
-
     private fun updateOngoingNotification(title: String, text: String) {
-        ensureChannel(latestChannelName)
+        ensureChannel(this, latestChannelName)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(title, text))
+        nm.notify(NOTIFICATION_ID, buildNotification(this, title, text))
     }
 
     private fun updateKeepAliveLocks(enabled: Boolean) {
@@ -247,8 +168,9 @@ class NekoForegroundService : Service() {
                     acquire()
                 }
             }
+            wakeLockHeldFlag.set(keepAliveWakeLock?.isHeld == true)
         } catch (_: Throwable) {
-            // Non-fatal if device policy restricts persistent wakelock
+            wakeLockHeldFlag.set(false)
         }
 
         try {
@@ -267,8 +189,9 @@ class NekoForegroundService : Service() {
                     }
                 }
             }
+            wifiLockHeldFlag.set(wifiLock?.isHeld == true)
         } catch (_: Throwable) {
-            // Non-fatal
+            wifiLockHeldFlag.set(false)
         }
     }
 
@@ -278,6 +201,7 @@ class NekoForegroundService : Service() {
         } catch (_: Throwable) {
         } finally {
             keepAliveWakeLock = null
+            wakeLockHeldFlag.set(false)
         }
 
         try {
@@ -285,11 +209,13 @@ class NekoForegroundService : Service() {
         } catch (_: Throwable) {
         } finally {
             wifiLock = null
+            wifiLockHeldFlag.set(false)
         }
     }
 
     companion object {
-        const val CHANNEL_ID = "nekoub_service"
+        private const val LEGACY_CHANNEL_ID = "nekoub_service"
+        const val CHANNEL_ID = "nekoub_service_v2"
         const val NOTIFICATION_ID = 42001
 
         const val ACTION_START = "com.nekoub.app.action.START"
@@ -307,6 +233,11 @@ class NekoForegroundService : Service() {
         const val PREF_AUTO_START_ON_BOOT = "autoStartOnBoot"
 
         val running = AtomicBoolean(false)
+        private val wakeLockHeldFlag = AtomicBoolean(false)
+        private val wifiLockHeldFlag = AtomicBoolean(false)
+
+        @Volatile
+        private var activeInstance: WeakReference<NekoForegroundService>? = null
 
         @Volatile
         var latestTitle: String = "NekoUB"
@@ -318,9 +249,121 @@ class NekoForegroundService : Service() {
         var latestChannelName: String = "NekoUB Userbot Service"
 
         @Volatile
-        var latestKeepWakeLock: Boolean = false
+        var latestKeepWakeLock: Boolean = true
 
         @Volatile
         var actionListener: ((String) -> Unit)? = null
+
+        fun isKeepAliveLockHeld(): Boolean = wakeLockHeldFlag.get()
+
+        fun isWifiLockHeld(): Boolean = wifiLockHeldFlag.get()
+
+        fun ensureChannel(context: Context, channelName: String) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                try {
+                    if (nm.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+                        nm.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+                    }
+                } catch (_: Throwable) {
+                    // Best effort cleanup of v1 channel
+                }
+                val existing = nm.getNotificationChannel(CHANNEL_ID)
+                if (existing == null || existing.name?.toString() != channelName) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        channelName,
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ).apply {
+                        description = "Keeps the NekoUB Telegram userbot connected in the background"
+                        setSound(null, null)
+                        setShowBadge(false)
+                        enableLights(false)
+                        enableVibration(false)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                    nm.createNotificationChannel(channel)
+                }
+            }
+        }
+
+        private fun resolveSmallIcon(context: Context): Int {
+            val customIcon = context.resources.getIdentifier("ic_stat_nekoub", "drawable", context.packageName)
+            if (customIcon != 0) return customIcon
+            val appIcon = context.applicationInfo.icon
+            if (appIcon != 0) return appIcon
+            return android.R.drawable.stat_notify_sync
+        }
+
+        fun buildNotification(context: Context, title: String, text: String): Notification {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val contentPendingIntent = launchIntent?.let {
+                PendingIntent.getActivity(context, 100, it, piFlags)
+            }
+
+            val reconnectIntent = Intent(context, NekoForegroundService::class.java).apply {
+                action = ACTION_RECONNECT
+            }
+            val reconnectPendingIntent = PendingIntent.getService(context, 101, reconnectIntent, piFlags)
+
+            val stopIntent = Intent(context, NekoForegroundService::class.java).apply {
+                action = ACTION_STOP
+            }
+            val stopPendingIntent = PendingIntent.getService(context, 102, stopIntent, piFlags)
+
+            // BroadcastReceiver avoids Android 14+ BackgroundServiceStartNotAllowedException on swipe-dismiss
+            val dismissedIntent = Intent(context, NekoNotificationDismissReceiver::class.java).apply {
+                action = ACTION_NOTIFICATION_DISMISSED
+            }
+            val dismissedPendingIntent = PendingIntent.getBroadcast(context, 103, dismissedIntent, piFlags)
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(resolveSmallIcon(context))
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setShowWhen(false)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .setDeleteIntent(dismissedPendingIntent)
+                .apply {
+                    if (contentPendingIntent != null) {
+                        setContentIntent(contentPendingIntent)
+                    }
+                }
+                .addAction(0, "Reconnect", reconnectPendingIntent)
+                .addAction(0, "Stop", stopPendingIntent)
+                .build()
+
+            notification.flags = notification.flags or
+                Notification.FLAG_ONGOING_EVENT or
+                Notification.FLAG_NO_CLEAR
+
+            return notification
+        }
+
+        fun repostOngoingNotification(context: Context) {
+            if (!running.get()) return
+            val service = activeInstance?.get()
+            if (service != null) {
+                service.repostSelfNotification()
+                return
+            }
+            try {
+                ensureChannel(context, latestChannelName)
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIFICATION_ID, buildNotification(context, latestTitle, latestText))
+            } catch (_: Throwable) {
+                // Best effort
+            }
+        }
     }
 }

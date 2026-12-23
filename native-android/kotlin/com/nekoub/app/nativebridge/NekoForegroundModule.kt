@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -19,10 +20,10 @@ import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
-import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -32,10 +33,19 @@ class NekoForegroundModule(
 
     private val commandWakeLocks = ConcurrentHashMap<String, PowerManager.WakeLock>()
     private val bgTimerFutures = ConcurrentHashMap<Int, ScheduledFuture<*>>()
-    private val bgTimerExecutor = ScheduledThreadPoolExecutor(1).apply {
+    private val timerThreadCounter = AtomicInteger(1)
+    private val bgTimerExecutor = ScheduledThreadPoolExecutor(
+        2,
+        ThreadFactory { runnable ->
+            Thread(runnable, "NekoBgTimer-${timerThreadCounter.getAndIncrement()}").apply {
+                isDaemon = true
+            }
+        },
+    ).apply {
         removeOnCancelPolicy = true
     }
     private val activeHeadlessTaskId = AtomicInteger(-1)
+    @Volatile
     private var bgTickWakeLock: PowerManager.WakeLock? = null
 
     init {
@@ -101,6 +111,8 @@ class NekoForegroundModule(
 
     private fun pulseBgTickWakeLock() {
         if (!NekoForegroundService.running.get()) return
+        // Skip redundant binder IPC when persistent keep-alive WakeLock is already held
+        if (NekoForegroundService.isKeepAliveLockHeld()) return
         try {
             var lock = bgTickWakeLock
             if (lock == null) {
@@ -129,9 +141,8 @@ class NekoForegroundModule(
         if (!reactContext.hasActiveReactInstance()) return
         try {
             pulseBgTickWakeLock()
-            reactContext
-                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                .emit(EVENT_BG_TIMER_FIRE, timerId)
+            // Direct Bridgeless fast-path (avoids Proxy.newProxyInstance allocation per timer tick)
+            reactContext.emitDeviceEvent(EVENT_BG_TIMER_FIRE, timerId)
         } catch (_: Throwable) {
             // React instance tearing down
         }
@@ -181,9 +192,7 @@ class NekoForegroundModule(
     private fun emitServiceAction(action: String) {
         if (!reactContext.hasActiveReactInstance()) return
         try {
-            reactContext
-                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                .emit(EVENT_SERVICE_ACTION, action)
+            reactContext.emitDeviceEvent(EVENT_SERVICE_ACTION, action)
         } catch (_: Throwable) {
             // React instance tearing down
         }
@@ -220,10 +229,9 @@ class NekoForegroundModule(
             val keepWakeLock = if (options.hasKey("keepWakeLock") && !options.isNull("keepWakeLock")) {
                 options.getBoolean("keepWakeLock")
             } else {
-                false
+                true
             }
 
-            // Prompt POST_NOTIFICATIONS on Android 13+ if activity is foreground & not granted yet
             requestNotificationPermissionIfNeeded()
 
             val intent = Intent(reactContext, NekoForegroundService::class.java).apply {
@@ -264,6 +272,38 @@ class NekoForegroundModule(
     @ReactMethod
     fun isRunning(promise: Promise) {
         promise.resolve(NekoForegroundService.running.get())
+    }
+
+    @ReactMethod
+    fun getBackgroundDiagnostics(promise: Promise) {
+        try {
+            val pm = reactContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val batteryIgnored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                pm.isIgnoringBatteryOptimizations(reactContext.packageName)
+            } else {
+                true
+            }
+            val powerSaveMode = pm.isPowerSaveMode
+            val restrictBg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val cm = reactContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.restrictBackgroundStatus ?: ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
+            } else {
+                1
+            }
+
+            val result = Arguments.createMap().apply {
+                putBoolean("fgServiceRunning", NekoForegroundService.running.get())
+                putBoolean("batteryOptimizationIgnored", batteryIgnored)
+                putBoolean("wakeLockHeld", NekoForegroundService.isKeepAliveLockHeld())
+                putBoolean("wifiLockHeld", NekoForegroundService.isWifiLockHeld())
+                putBoolean("powerSaveMode", powerSaveMode)
+                putInt("restrictBackgroundStatus", restrictBg)
+                putInt("headlessTaskId", activeHeadlessTaskId.get())
+            }
+            promise.resolve(result)
+        } catch (t: Throwable) {
+            promise.reject("DIAG_ERROR", t.message ?: "Failed to query background diagnostics", t)
+        }
     }
 
     @ReactMethod

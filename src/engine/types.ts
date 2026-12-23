@@ -455,7 +455,7 @@ export const DEFAULT_NEKO_CONFIG: NekoConfig = {
   clientName: 'NekoUB',
   parseMode: 'markdown',
   autoStartOnBoot: false,
-  aggressiveKeepAlive: false,
+  aggressiveKeepAlive: true,
   allowShellExec: true,
 
   enabledPlugins: {

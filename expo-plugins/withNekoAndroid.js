@@ -303,6 +303,17 @@ function withNekoManifest(config) {
       ],
     });
 
+    // Register NekoNotificationDismissReceiver to immediately re-pin FGS notification on Android 14+
+    const dismissReceiverName = '.nativebridge.NekoNotificationDismissReceiver';
+    app.receiver = app.receiver.filter((r) => !(r.$ && r.$['android:name'] === dismissReceiverName));
+    app.receiver.push({
+      $: {
+        'android:name': dismissReceiverName,
+        'android:enabled': 'true',
+        'android:exported': 'false',
+      },
+    });
+
     return modConfig;
   });
 }

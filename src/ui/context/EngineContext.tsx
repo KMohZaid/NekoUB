@@ -36,6 +36,13 @@ export interface DashboardStats {
   fgServiceRunning: boolean;
   batteryOptimizationIgnored: boolean;
   fgServiceAvailable: boolean;
+  wakeLockHeld: boolean;
+  wifiLockHeld: boolean;
+  powerSaveMode: boolean;
+  restrictBackgroundStatus: number;
+  headlessTaskId: number;
+  bgTimersActive: boolean;
+  transportMode: 'tcp' | 'websocket';
 }
 
 const INITIAL_STATS: DashboardStats = {
@@ -45,6 +52,13 @@ const INITIAL_STATS: DashboardStats = {
   fgServiceRunning: false,
   batteryOptimizationIgnored: true,
   fgServiceAvailable: false,
+  wakeLockHeld: false,
+  wifiLockHeld: false,
+  powerSaveMode: false,
+  restrictBackgroundStatus: 1,
+  headlessTaskId: -1,
+  bgTimersActive: false,
+  transportMode: 'websocket',
 };
 
 export interface AuthCompletionParams {
@@ -164,14 +178,24 @@ export function EngineProvider({
   const refreshStats = useCallback(async () => {
     try {
       const fgs = engine.native.foregroundService;
-      const [fgRunning, batteryIgnored, packs, scheduled] = await Promise.all([
-        fgs.isRunning().catch(() => false),
-        fgs.isBatteryOptimizationIgnored().catch(() => true),
+      const [diag, packs, scheduled] = await Promise.all([
+        typeof fgs.getBackgroundDiagnostics === 'function'
+          ? fgs.getBackgroundDiagnostics().catch(() => null)
+          : Promise.resolve(null),
         engine.stores.stickerIndex.listPacks().catch(() => []),
         engine.stores.automations
           .listDueScheduled(Number.MAX_SAFE_INTEGER)
           .catch(() => []),
       ]);
+
+      const fgRunning =
+        diag !== null
+          ? diag.fgServiceRunning
+          : await fgs.isRunning().catch(() => false);
+      const batteryIgnored =
+        diag !== null
+          ? diag.batteryOptimizationIgnored
+          : await fgs.isBatteryOptimizationIgnored().catch(() => true);
 
       // Sum indexed sticker items across packs safely
       let totalStickers = 0;
@@ -194,6 +218,13 @@ export function EngineProvider({
         fgServiceRunning: fgRunning,
         batteryOptimizationIgnored: batteryIgnored,
         fgServiceAvailable: fgs.isAvailable,
+        wakeLockHeld: diag?.wakeLockHeld ?? false,
+        wifiLockHeld: diag?.wifiLockHeld ?? false,
+        powerSaveMode: diag?.powerSaveMode ?? false,
+        restrictBackgroundStatus: diag?.restrictBackgroundStatus ?? 1,
+        headlessTaskId: diag?.headlessTaskId ?? -1,
+        bgTimersActive: diag?.bgTimersActive ?? false,
+        transportMode: diag?.transportMode ?? 'websocket',
       });
     } catch {
       // Keep previous stats on transient storage error
@@ -373,12 +404,17 @@ export function EngineProvider({
             text: `Connected as ${who} • ${engine.getSnapshot().loadedPluginCount} plugins`,
             keepWakeLock: patch.aggressiveKeepAlive,
           })
+          .then(() => {
+            setTimeout(() => {
+              void refreshStats();
+            }, 250);
+          })
           .catch(() => {});
       }
       setConfig(updated);
       return updated;
     },
-    [engine],
+    [engine, refreshStats],
   );
 
   const resetStickerDefaults = useCallback(async () => {

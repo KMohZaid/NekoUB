@@ -97,4 +97,25 @@ describe('NekoSettingsStore', () => {
     expect(resetCfg.sessionString).toBe('');
     expect(resetCfg.enabledPlugins.demo).toBe(false);
   });
+
+  it('migrates legacy v2.0.2 aggressiveKeepAlive=false once while honoring subsequent user opt-out', async () => {
+    const plain = new InMemoryKvBackend();
+    const secret = new InMemoryKvBackend();
+    // Simulate persisted v2.0.2 config where aggressiveKeepAlive defaulted to false
+    await plain.setItem(
+      'nekoub:config:v1',
+      JSON.stringify({ ...DEFAULT_NEKO_CONFIG, aggressiveKeepAlive: false, cmdPrefix: '.!' }),
+    );
+
+    const store1 = new NekoSettingsStore(plain, secret);
+    const migrated = await store1.load();
+    expect(migrated.aggressiveKeepAlive).toBe(true);
+    expect(migrated.cmdPrefix).toBe('.!');
+
+    // User explicitly opts out -> subsequent loads must keep it false
+    await store1.update({ aggressiveKeepAlive: false });
+    const store2 = new NekoSettingsStore(plain, secret);
+    const reloaded = await store2.load();
+    expect(reloaded.aggressiveKeepAlive).toBe(false);
+  });
 });

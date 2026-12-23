@@ -15,10 +15,12 @@ import {
   BatteryCharging,
   Bell,
   Clock,
+  Cpu,
   Layers,
   Play,
   Power,
   Puzzle,
+  Radio,
   RefreshCw,
   ScrollText,
   ShieldCheck,
@@ -355,6 +357,70 @@ export function DashboardScreen({
             />
           </View>
 
+          <View style={styles.healthDivider} />
+
+          <View style={styles.healthRow}>
+            <View style={styles.healthIconBox}>
+              <Cpu
+                size={18}
+                color={stats.wakeLockHeld ? colors.mint : colors.textSecondary}
+              />
+            </View>
+            <View style={styles.healthText}>
+              <Text style={styles.healthTitle}>CPU & Socket WakeLock</Text>
+              <Text style={styles.healthSub}>
+                {stats.wakeLockHeld
+                  ? stats.powerSaveMode
+                    ? 'Active — shielding background MTProto from Battery Saver'
+                    : 'Active — prevents Android Doze from pausing commands'
+                  : 'Off — enable Keep-Alive WakeLock in Settings for instant background replies'}
+              </Text>
+            </View>
+            <StatusPill
+              label={stats.wakeLockHeld ? 'Held' : 'Off'}
+              tone={stats.wakeLockHeld ? 'mint' : 'amber'}
+              compact
+            />
+          </View>
+
+          <View style={styles.healthDivider} />
+
+          <View style={styles.healthRow}>
+            <View style={styles.healthIconBox}>
+              <Radio
+                size={18}
+                color={
+                  stats.transportMode === 'tcp' ? colors.sky : colors.lavender
+                }
+              />
+            </View>
+            <View style={styles.healthText}>
+              <Text style={styles.healthTitle}>MTProto Transport</Text>
+              <Text style={styles.healthSub}>
+                {stats.transportMode === 'tcp'
+                  ? 'Direct Native TCP (low-latency DC socket)'
+                  : 'WebSocket Gateway fallback (wss://web.telegram.org)'}
+              </Text>
+            </View>
+            <StatusPill
+              label={stats.transportMode === 'tcp' ? 'TCP' : 'WSS'}
+              tone={stats.transportMode === 'tcp' ? 'sky' : 'lavender'}
+              compact
+            />
+          </View>
+
+          {stats.powerSaveMode ? (
+            <View style={styles.powerSaverBanner}>
+              <AlertTriangle size={14} color={colors.amber} />
+              <Text style={styles.powerSaverText}>
+                Android Battery Saver is ON.{' '}
+                {stats.wakeLockHeld && stats.batteryOptimizationIgnored
+                  ? 'NekoUB is exempt & holding a WakeLock to stay responsive.'
+                  : 'Keep NekoUB Unrestricted & Keep-Alive WakeLock enabled so commands work in the background.'}
+              </Text>
+            </View>
+          ) : null}
+
           {!stats.batteryOptimizationIgnored ? (
             <Button
               label="Disable Battery Optimization"
@@ -633,6 +699,23 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     backgroundColor: colors.border,
     marginVertical: spacing.md,
+  },
+  powerSaverBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    backgroundColor: colors.amberSoft,
+    borderColor: colors.amberBorder,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    padding: spacing.sm + 2,
+    marginTop: spacing.md,
+  },
+  powerSaverText: {
+    flex: 1,
+    fontSize: 12,
+    color: colors.amber,
+    lineHeight: 17,
   },
   statsGrid: {
     flexDirection: 'row',

@@ -762,8 +762,8 @@ export function SettingsScreen(): React.JSX.Element {
             <Divider />
 
             <SwitchRow
-              title="Aggressive Keep-Alive WakeLock"
-              description="Hold a partial CPU & Wi-Fi WakeLock for instant response during deep Doze (uses more battery)."
+              title="Keep-Alive WakeLock (Recommended)"
+              description="Hold a partial CPU & Wi-Fi WakeLock while running (like Termux) so commands work instantly in the background and under Battery Saver."
               value={draft.aggressiveKeepAlive}
               onValueChange={(v) => updateField('aggressiveKeepAlive', v)}
               modified={dirtyKeys.has('aggressiveKeepAlive')}

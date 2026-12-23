@@ -20,6 +20,7 @@ export interface PlainKvBackend {
 }
 
 const PLAIN_CONFIG_KEY = 'nekoub:config:v1';
+const KEEPALIVE_MIGRATION_KEY = 'nekoub:migration:keepalive_v2';
 const SECRET_KEY_PREFIX = 'nekoub_secret_';
 
 /** In-memory KV backend for Vitest unit tests and non-RN hosts. */
@@ -215,6 +216,27 @@ export class NekoSettingsStore implements SettingsStore {
     }
     if (!Array.isArray(merged.aiProviders)) merged.aiProviders = [];
     if (!Array.isArray(merged.groqApiKeys)) merged.groqApiKeys = [];
+
+    // One-time upgrade migration from v2.0.0-v2.0.2 where `aggressiveKeepAlive` defaulted to false.
+    // Enables CPU & Wi-Fi WakeLock automatically for existing installs (essential under Android
+    // Battery Saver) while respecting any future opt-out toggle by the user.
+    let migratedKeepAlive = false;
+    try {
+      const done = await this.plainKv.getItem(KEEPALIVE_MIGRATION_KEY);
+      if (!done) {
+        if (rawPlain && merged.aggressiveKeepAlive === false) {
+          merged.aggressiveKeepAlive = true;
+          migratedKeepAlive = true;
+        }
+        await this.plainKv.setItem(KEEPALIVE_MIGRATION_KEY, '1');
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    if (migratedKeepAlive) {
+      await this.persist(merged, []);
+    }
 
     this.config = merged;
     this.emit();

@@ -100,7 +100,7 @@ describe('Settings validation & dirty tracking', () => {
     const draft = makeConfig({
       cmdPrefix: '.!',
       stickersetNameFormat: '{user_id}_v{index}',
-      aggressiveKeepAlive: true,
+      aggressiveKeepAlive: !saved.aggressiveKeepAlive,
     });
 
     const dirty = computeDirtySettingsKeys(draft, saved, {

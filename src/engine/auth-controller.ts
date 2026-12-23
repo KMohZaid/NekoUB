@@ -10,9 +10,9 @@ import {
 import type { ICryptoProvider } from '@mtcute/core/utils.js';
 import { BaseTelegramClient, TelegramClient } from '@mtcute/core/client.js';
 import {
+  RnAutoTransport,
   RnCryptoProvider,
   RnPlatform,
-  RnWebSocketTransport,
 } from '../platform/rn';
 import { mapMtcuteUserToProfile } from './client-adapter';
 import { isSrpIdInvalidError } from './error-utils';
@@ -49,7 +49,7 @@ export class MtcuteAuthClient implements INekoAuthClient {
       apiId: creds.apiId,
       apiHash: creds.apiHash,
       crypto: cryptoProvider,
-      transport: deps.transport ?? new RnWebSocketTransport(),
+      transport: deps.transport ?? new RnAutoTransport(),
       platform: deps.platform ?? new RnPlatform(),
       storage: deps.storage ?? new MemoryStorage(),
       initConnectionOptions: creds.initConnectionOptions,
@@ -282,7 +282,7 @@ export async function importSessionString(
     apiId: creds.apiId,
     apiHash: creds.apiHash,
     crypto: deps.crypto ?? new RnCryptoProvider(),
-    transport: deps.transport ?? new RnWebSocketTransport(),
+    transport: deps.transport ?? new RnAutoTransport(),
     platform: deps.platform ?? new RnPlatform(),
     storage: deps.storage ?? new MemoryStorage(),
     initConnectionOptions: creds.initConnectionOptions,
