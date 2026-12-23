@@ -1,7 +1,13 @@
 import type { Plugin } from '../engine/types';
+import { getCoreToolsPlugins } from './core';
+import { getMediaStickerPlugins } from './media-stickers';
 
 /**
- * Central static registry of all 24 public NekoUB plugins.
- * Populated during Phase 3 integration once plugin workers complete.
+ * Returns all 24 public NekoUB plugins (21 core/utility/productivity/AI-web + 3 media/sticker).
+ * Private plugins are intentionally excluded.
  */
-export const ALL_PUBLIC_PLUGINS: readonly Plugin[] = [];
+export function getAllPublicPlugins(): Plugin[] {
+  return [...getCoreToolsPlugins(), ...getMediaStickerPlugins()];
+}
+
+export const ALL_PUBLIC_PLUGINS: readonly Plugin[] = getAllPublicPlugins();
