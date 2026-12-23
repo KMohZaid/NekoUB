@@ -303,3 +303,356 @@ export function computeStickerPreview(
     warnings,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Settings Draft Validation & Dirty-Field Tracking
+// ---------------------------------------------------------------------------
+
+export type SettingsFieldKey =
+  | 'cmdPrefix'
+  | 'delegatedPrefix'
+  | 'parseMode'
+  | 'clientName'
+  | 'autoStartOnBoot'
+  | 'aggressiveKeepAlive'
+  | 'allowShellExec'
+  | 'botToken'
+  | 'stickersetBase'
+  | 'stickersetNameFormat'
+  | 'stickersetTitleFormat'
+  | 'themedStickersetShortname'
+  | 'themedStickersetDisplayName'
+  | 'aiSystemPrompt'
+  | 'ttsDefaultVoice'
+  | 'ttsEdgeVoice'
+  | 'kokoroBaseUrl'
+  | 'translateTarget'
+  | 'translateApiUrl'
+  | 'groqApiUrl'
+  | 'transcribeModel'
+  | 'browserApiUrl'
+  | 'browserApiKeyHeader'
+  | 'browserApiKey'
+  | 'todoistApiToken'
+  | 'sangmataBot'
+  | 'maxSpamCount'
+  | 'spamDelay'
+  | 'debugChatId'
+  | 'debugLogLevel';
+
+export interface NumericSettingsDraft {
+  maxSpamText: string;
+  spamDelayText: string;
+  debugChatText: string;
+}
+
+export interface SettingsValidationError {
+  field: SettingsFieldKey;
+  section: SettingsSectionId;
+  message: string;
+}
+
+export interface SettingsValidationResult {
+  valid: boolean;
+  errors: SettingsValidationError[];
+  fieldErrors: Partial<Record<SettingsFieldKey, string>>;
+  parsed: {
+    maxSpamCount: number;
+    spamDelay: number;
+    debugChatId: number;
+  };
+}
+
+const REGULAR_PLACEHOLDERS = new Set(['user_id', 'first_name', 'username', 'base', 'index']);
+const THEMED_PLACEHOLDERS = new Set(['user_id', 'first_name', 'username', 'base', 'suffix', 'index']);
+
+function findUnknownPlaceholders(template: string, allowed: Set<string>): string[] {
+  const unknown: string[] = [];
+  const regex = /\{([^{}]+)\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(template)) !== null) {
+    if (!allowed.has(match[1])) {
+      unknown.push(`{${match[1]}}`);
+    }
+  }
+  return unknown;
+}
+
+function hasUnbalancedBraces(template: string): boolean {
+  const stripped = template.replace(/\{[a-z_]+\}/g, '');
+  return stripped.includes('{') || stripped.includes('}');
+}
+
+function validateShortNameTemplate(
+  template: string,
+  requiredPlaceholders: readonly string[],
+  allowedPlaceholders: Set<string>,
+  label: string,
+): string | null {
+  const trimmed = template.trim();
+  if (!trimmed) return null; // Blank uses the safe built-in default
+
+  if (hasUnbalancedBraces(trimmed)) {
+    return `${label} has unclosed or malformed { } braces.`;
+  }
+
+  const missing = requiredPlaceholders.filter((ph) => !trimmed.includes(ph));
+  if (missing.length > 0) {
+    const joined = missing.join(' and ');
+    return `${label} is missing required placeholder${missing.length > 1 ? 's' : ''}: ${joined}.`;
+  }
+
+  const unknown = findUnknownPlaceholders(trimmed, allowedPlaceholders);
+  if (unknown.length > 0) {
+    return `${label} contains unknown placeholder(s): ${unknown.join(', ')}.`;
+  }
+
+  const withoutPlaceholders = trimmed.replace(/\{[a-z_]+\}/g, 'x');
+  if (!/^[A-Za-z0-9_]+$/.test(withoutPlaceholders)) {
+    return `${label} may only contain letters, digits, underscores, and valid {placeholders}.`;
+  }
+
+  return null;
+}
+
+function validateTitleTemplate(
+  template: string,
+  requiredPlaceholders: readonly string[],
+  allowedPlaceholders: Set<string>,
+  label: string,
+): string | null {
+  const trimmed = template.trim();
+  if (!trimmed) return null; // Blank uses the safe built-in default
+
+  if (hasUnbalancedBraces(trimmed)) {
+    return `${label} has unclosed or malformed { } braces.`;
+  }
+
+  const missing = requiredPlaceholders.filter((ph) => !trimmed.includes(ph));
+  if (missing.length > 0) {
+    const joined = missing.join(' and ');
+    return `${label} is missing required placeholder${missing.length > 1 ? 's' : ''}: ${joined}.`;
+  }
+
+  const unknown = findUnknownPlaceholders(trimmed, allowedPlaceholders);
+  if (unknown.length > 0) {
+    return `${label} contains unknown placeholder(s): ${unknown.join(', ')}.`;
+  }
+
+  return null;
+}
+
+function validateHttpUrl(value: string, label: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null; // Blank falls back to default
+  if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)) {
+    return `${label} must be a valid http:// or https:// URL.`;
+  }
+  return null;
+}
+
+/**
+ * Strictly validates all editable settings BEFORE saving.
+ * Blocks persistence whenever any field has a validation error.
+ */
+export function validateSettingsDraft(
+  draft: NekoConfig,
+  numeric: NumericSettingsDraft,
+): SettingsValidationResult {
+  const errors: SettingsValidationError[] = [];
+  const fieldErrors: Partial<Record<SettingsFieldKey, string>> = {};
+
+  const addError = (field: SettingsFieldKey, section: SettingsSectionId, message: string) => {
+    if (!fieldErrors[field]) {
+      fieldErrors[field] = message;
+    }
+    errors.push({ field, section, message });
+  };
+
+  // 1. Bot Core
+  const ownerPrefix = draft.cmdPrefix.trim();
+  const delegatedPrefix = draft.delegatedPrefix.trim();
+  if (!ownerPrefix) {
+    addError('cmdPrefix', 'core', 'Owner Prefixes cannot be empty (e.g. .$ ).');
+  } else if (/\s/.test(ownerPrefix)) {
+    addError('cmdPrefix', 'core', 'Owner Prefixes cannot contain spaces.');
+  }
+
+  if (!delegatedPrefix) {
+    addError('delegatedPrefix', 'core', 'Delegated Prefixes cannot be empty (e.g. ,#? ).');
+  } else if (/\s/.test(delegatedPrefix)) {
+    addError('delegatedPrefix', 'core', 'Delegated Prefixes cannot contain spaces.');
+  }
+
+  if (ownerPrefix && delegatedPrefix) {
+    const ownerChars = new Set([...ownerPrefix]);
+    const overlap = [...delegatedPrefix].filter((ch) => ownerChars.has(ch));
+    if (overlap.length > 0) {
+      addError(
+        'delegatedPrefix',
+        'core',
+        `Delegated Prefixes cannot overlap with Owner Prefixes (${[...new Set(overlap)].join(' ')}).`,
+      );
+    }
+  }
+
+  if (!draft.clientName.trim()) {
+    addError('clientName', 'core', 'Client Display Name cannot be empty.');
+  }
+
+  const botToken = draft.botToken.trim();
+  if (botToken && !/^\d+:[A-Za-z0-9_-]{20,}$/.test(botToken)) {
+    addError('botToken', 'core', 'Assistant Bot Token format looks invalid (expected 123456:ABC-DEF...).');
+  }
+
+  // 2. Stickers (.kang)
+  const regShortErr = validateShortNameTemplate(
+    draft.stickersetNameFormat,
+    ['{index}'],
+    REGULAR_PLACEHOLDERS,
+    'Regular pack short name',
+  );
+  if (regShortErr) addError('stickersetNameFormat', 'stickers', regShortErr);
+
+  const regTitleErr = validateTitleTemplate(
+    draft.stickersetTitleFormat,
+    ['{index}'],
+    REGULAR_PLACEHOLDERS,
+    'Regular pack title',
+  );
+  if (regTitleErr) addError('stickersetTitleFormat', 'stickers', regTitleErr);
+
+  const themedShortErr = validateShortNameTemplate(
+    draft.themedStickersetShortname,
+    ['{suffix}', '{index}'],
+    THEMED_PLACEHOLDERS,
+    'Themed pack short name',
+  );
+  if (themedShortErr) addError('themedStickersetShortname', 'stickers', themedShortErr);
+
+  const themedTitleErr = validateTitleTemplate(
+    draft.themedStickersetDisplayName,
+    ['{suffix}', '{index}'],
+    THEMED_PLACEHOLDERS,
+    'Themed pack title',
+  );
+  if (themedTitleErr) addError('themedStickersetDisplayName', 'stickers', themedTitleErr);
+
+  // 3. TTS & Translate & Search URLs
+  const kokoroErr = validateHttpUrl(draft.kokoroBaseUrl, 'Kokoro Space URL');
+  if (kokoroErr) addError('kokoroBaseUrl', 'tts', kokoroErr);
+
+  const targetLang = draft.translateTarget.trim();
+  if (!targetLang || /\s/.test(targetLang)) {
+    addError('translateTarget', 'translate', 'Default Target Language must be a valid language code (e.g. en).');
+  }
+
+  const translateUrlErr = validateHttpUrl(draft.translateApiUrl, 'Translate API URL');
+  if (translateUrlErr) addError('translateApiUrl', 'translate', translateUrlErr);
+
+  const groqUrlErr = validateHttpUrl(draft.groqApiUrl, 'Groq Whisper API URL');
+  if (groqUrlErr) addError('groqApiUrl', 'translate', groqUrlErr);
+
+  const browserUrlErr = validateHttpUrl(draft.browserApiUrl, 'Search API URL');
+  if (browserUrlErr) addError('browserApiUrl', 'integrations', browserUrlErr);
+
+  const sangmata = draft.sangmataBot.trim().replace(/^@/, '');
+  if (!sangmata || /\s/.test(sangmata)) {
+    addError('sangmataBot', 'integrations', 'SangMata Bot Username cannot be empty or contain spaces.');
+  }
+
+  // 4. Numeric fields (Spam & Debug Chat ID)
+  const rawMaxSpam = numeric.maxSpamText.trim();
+  const parsedMaxSpam = Number(rawMaxSpam);
+  if (!/^\d+$/.test(rawMaxSpam) || !Number.isInteger(parsedMaxSpam) || parsedMaxSpam < 1 || parsedMaxSpam > 10_000) {
+    addError('maxSpamCount', 'integrations', 'Max Spam Count must be a whole number between 1 and 10000.');
+  }
+
+  const rawSpamDelay = numeric.spamDelayText.trim();
+  const parsedSpamDelay = Number(rawSpamDelay);
+  if (!rawSpamDelay || !Number.isFinite(parsedSpamDelay) || parsedSpamDelay < 0 || parsedSpamDelay > 60) {
+    addError('spamDelay', 'integrations', 'Spam Delay must be a number between 0 and 60 seconds.');
+  }
+
+  const rawDebugChat = numeric.debugChatText.trim();
+  let parsedDebugChat = 0;
+  if (rawDebugChat) {
+    if (!/^-?\d+$/.test(rawDebugChat)) {
+      addError('debugChatId', 'integrations', 'Debug Chat ID must be an integer (e.g. 0 or -1001234567890).');
+    } else {
+      parsedDebugChat = Number.parseInt(rawDebugChat, 10);
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    fieldErrors,
+    parsed: {
+      maxSpamCount: Number.isInteger(parsedMaxSpam) && parsedMaxSpam >= 1 ? parsedMaxSpam : draft.maxSpamCount,
+      spamDelay: Number.isFinite(parsedSpamDelay) && parsedSpamDelay >= 0 ? parsedSpamDelay : draft.spamDelay,
+      debugChatId: parsedDebugChat,
+    },
+  };
+}
+
+/** Compute the exact set of modified Settings fields relative to saved `config`. */
+export function computeDirtySettingsKeys(
+  draft: NekoConfig,
+  saved: NekoConfig,
+  numeric: NumericSettingsDraft,
+): Set<SettingsFieldKey> {
+  const dirty = new Set<SettingsFieldKey>();
+
+  const stringKeys: readonly (Exclude<
+    SettingsFieldKey,
+    | 'autoStartOnBoot'
+    | 'aggressiveKeepAlive'
+    | 'allowShellExec'
+    | 'maxSpamCount'
+    | 'spamDelay'
+    | 'debugChatId'
+  >)[] = [
+    'cmdPrefix',
+    'delegatedPrefix',
+    'parseMode',
+    'clientName',
+    'botToken',
+    'stickersetBase',
+    'stickersetNameFormat',
+    'stickersetTitleFormat',
+    'themedStickersetShortname',
+    'themedStickersetDisplayName',
+    'aiSystemPrompt',
+    'ttsDefaultVoice',
+    'ttsEdgeVoice',
+    'kokoroBaseUrl',
+    'translateTarget',
+    'translateApiUrl',
+    'groqApiUrl',
+    'transcribeModel',
+    'browserApiUrl',
+    'browserApiKeyHeader',
+    'browserApiKey',
+    'todoistApiToken',
+    'sangmataBot',
+    'debugLogLevel',
+  ];
+
+  for (const key of stringKeys) {
+    if (draft[key] !== saved[key]) {
+      dirty.add(key);
+    }
+  }
+
+  if (draft.autoStartOnBoot !== saved.autoStartOnBoot) dirty.add('autoStartOnBoot');
+  if (draft.aggressiveKeepAlive !== saved.aggressiveKeepAlive) dirty.add('aggressiveKeepAlive');
+  if (draft.allowShellExec !== saved.allowShellExec) dirty.add('allowShellExec');
+
+  if (numeric.maxSpamText.trim() !== String(saved.maxSpamCount)) dirty.add('maxSpamCount');
+  if (numeric.spamDelayText.trim() !== String(saved.spamDelay)) dirty.add('spamDelay');
+  const savedDebugStr = saved.debugChatId ? String(saved.debugChatId) : '';
+  if (numeric.debugChatText.trim() !== savedDebugStr) dirty.add('debugChatId');
+
+  return dirty;
+}

@@ -363,6 +363,18 @@ export function EngineProvider({
       if (typeof patch.autoStartOnBoot === 'boolean') {
         void syncAutoStartOnBootPreference(patch.autoStartOnBoot).catch(() => {});
       }
+      if (typeof patch.aggressiveKeepAlive === 'boolean' && engine.state === 'running') {
+        const who = engine.getSnapshot().account?.username
+          ? `@${engine.getSnapshot().account?.username}`
+          : engine.getSnapshot().account?.displayName ?? 'Telegram';
+        void engine.native.foregroundService
+          .start({
+            title: 'NekoUB',
+            text: `Connected as ${who} • ${engine.getSnapshot().loadedPluginCount} plugins`,
+            keepWakeLock: patch.aggressiveKeepAlive,
+          })
+          .catch(() => {});
+      }
       setConfig(updated);
       return updated;
     },

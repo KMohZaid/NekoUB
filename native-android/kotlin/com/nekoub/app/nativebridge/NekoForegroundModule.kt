@@ -10,23 +10,45 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.UiThreadUtil
+import com.facebook.react.jstasks.HeadlessJsTaskConfig
+import com.facebook.react.jstasks.HeadlessJsTaskContext
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class NekoForegroundModule(
     private val reactContext: ReactApplicationContext,
 ) : ReactContextBaseJavaModule(reactContext) {
 
     private val commandWakeLocks = ConcurrentHashMap<String, PowerManager.WakeLock>()
+    private val bgTimerFutures = ConcurrentHashMap<Int, ScheduledFuture<*>>()
+    private val bgTimerExecutor = ScheduledThreadPoolExecutor(1).apply {
+        removeOnCancelPolicy = true
+    }
+    private val activeHeadlessTaskId = AtomicInteger(-1)
+    private var bgTickWakeLock: PowerManager.WakeLock? = null
 
     init {
         NekoForegroundService.actionListener = { action ->
+            if (action == "stopped" || action == "stop_requested") {
+                stopKeepAliveHeadlessTask()
+            } else if (action == "started") {
+                startKeepAliveHeadlessTask()
+            }
             emitServiceAction(action)
+        }
+        if (NekoForegroundService.running.get()) {
+            startKeepAliveHeadlessTask()
         }
     }
 
@@ -34,8 +56,126 @@ class NekoForegroundModule(
 
     override fun invalidate() {
         NekoForegroundService.actionListener = null
+        stopKeepAliveHeadlessTask()
+        cancelAllBgTimers()
+        bgTimerExecutor.shutdownNow()
         releaseAllCommandWakeLocks()
+        releaseBgTickWakeLock()
         super.invalidate()
+    }
+
+    /**
+     * Keeps React Native's JavaTimerManager awake when MainActivity is paused/backgrounded
+     * by registering a persistent HeadlessJS task (`timeout = 0`, `allowedInForeground = true`).
+     */
+    private fun startKeepAliveHeadlessTask() {
+        UiThreadUtil.runOnUiThread {
+            try {
+                if (activeHeadlessTaskId.get() > 0) return@runOnUiThread
+                if (!reactContext.hasActiveReactInstance()) return@runOnUiThread
+                val taskConfig = HeadlessJsTaskConfig(
+                    HEADLESS_KEEPALIVE_TASK,
+                    Arguments.createMap(),
+                    0L,
+                    true,
+                )
+                val id = HeadlessJsTaskContext.getInstance(reactContext).startTask(taskConfig)
+                activeHeadlessTaskId.set(id)
+            } catch (_: Throwable) {
+                // Non-fatal; native ScheduledThreadPoolExecutor timers still keep JS alive
+            }
+        }
+    }
+
+    private fun stopKeepAliveHeadlessTask() {
+        val taskId = activeHeadlessTaskId.getAndSet(-1)
+        if (taskId <= 0) return
+        UiThreadUtil.runOnUiThread {
+            try {
+                HeadlessJsTaskContext.getInstance(reactContext).finishTask(taskId)
+            } catch (_: Throwable) {
+                // Already finished or context destroyed
+            }
+        }
+    }
+
+    private fun pulseBgTickWakeLock() {
+        if (!NekoForegroundService.running.get()) return
+        try {
+            var lock = bgTickWakeLock
+            if (lock == null) {
+                val pm = reactContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+                lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NekoUB:BgTimerTick").apply {
+                    setReferenceCounted(false)
+                }
+                bgTickWakeLock = lock
+            }
+            lock.acquire(4_000L)
+        } catch (_: Throwable) {
+            // Non-fatal
+        }
+    }
+
+    private fun releaseBgTickWakeLock() {
+        try {
+            bgTickWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {
+        } finally {
+            bgTickWakeLock = null
+        }
+    }
+
+    private fun fireBgTimer(timerId: Int) {
+        if (!reactContext.hasActiveReactInstance()) return
+        try {
+            pulseBgTickWakeLock()
+            reactContext
+                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit(EVENT_BG_TIMER_FIRE, timerId)
+        } catch (_: Throwable) {
+            // React instance tearing down
+        }
+    }
+
+    @ReactMethod
+    fun scheduleBgTimer(timerId: Int, delayMs: Double, repeat: Boolean) {
+        bgTimerFutures.remove(timerId)?.cancel(false)
+        val clampedDelay = if (delayMs.isFinite()) delayMs.toLong().coerceAtLeast(0L) else 0L
+        try {
+            val future = if (repeat) {
+                val period = maxOf(1L, clampedDelay)
+                bgTimerExecutor.scheduleAtFixedRate(
+                    { fireBgTimer(timerId) },
+                    period,
+                    period,
+                    TimeUnit.MILLISECONDS,
+                )
+            } else {
+                bgTimerExecutor.schedule(
+                    {
+                        bgTimerFutures.remove(timerId)
+                        fireBgTimer(timerId)
+                    },
+                    clampedDelay,
+                    TimeUnit.MILLISECONDS,
+                )
+            }
+            bgTimerFutures[timerId] = future
+        } catch (_: Throwable) {
+            // Executor shutting down
+        }
+    }
+
+    @ReactMethod
+    fun cancelBgTimer(timerId: Int) {
+        bgTimerFutures.remove(timerId)?.cancel(false)
+    }
+
+    private fun cancelAllBgTimers() {
+        val ids = bgTimerFutures.keys.toList()
+        for (id in ids) {
+            bgTimerFutures.remove(id)?.cancel(false)
+        }
     }
 
     private fun emitServiceAction(action: String) {
@@ -94,6 +234,7 @@ class NekoForegroundModule(
                 putExtra(NekoForegroundService.EXTRA_KEEP_WAKELOCK, keepWakeLock)
             }
             ContextCompat.startForegroundService(reactContext, intent)
+            startKeepAliveHeadlessTask()
             promise.resolve(null)
         } catch (t: Throwable) {
             promise.reject("FGS_START_ERROR", t.message ?: "Failed to start foreground service", t)
@@ -111,7 +252,9 @@ class NekoForegroundModule(
             } else {
                 reactContext.stopService(intent)
             }
+            stopKeepAliveHeadlessTask()
             releaseAllCommandWakeLocks()
+            releaseBgTickWakeLock()
             promise.resolve(null)
         } catch (t: Throwable) {
             promise.reject("FGS_STOP_ERROR", t.message ?: "Failed to stop foreground service", t)
@@ -302,6 +445,8 @@ class NekoForegroundModule(
 
     companion object {
         const val EVENT_SERVICE_ACTION = "NekoForegroundAction"
+        const val EVENT_BG_TIMER_FIRE = "NekoBgTimerFire"
+        const val HEADLESS_KEEPALIVE_TASK = "NekoUBKeepAlive"
         private const val MIN_WAKELOCK_MS = 1_000L
         private const val MAX_WAKELOCK_MS = 600_000L // 10 min safety ceiling
         private const val REQ_POST_NOTIFICATIONS = 42013

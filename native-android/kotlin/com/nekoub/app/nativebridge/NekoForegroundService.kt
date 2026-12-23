@@ -30,6 +30,26 @@ class NekoForegroundService : Service() {
                 stopSelfClean()
                 return START_NOT_STICKY
             }
+            ACTION_NOTIFICATION_DISMISSED -> {
+                // Android 14+ allows swiping ongoing FGS notifications; immediately re-post
+                // silently while the userbot is running so the status notification stays pinned.
+                if (running.get()) {
+                    try {
+                        ensureChannel(latestChannelName)
+                        val notification = buildNotification(latestTitle, latestText)
+                        try {
+                            startForegroundCompat(notification)
+                        } catch (_: Throwable) {
+                            // Fall through to NotificationManager.notify
+                        }
+                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        nm.notify(NOTIFICATION_ID, notification)
+                    } catch (_: Throwable) {
+                        // Best effort
+                    }
+                }
+                return START_STICKY
+            }
             ACTION_RECONNECT -> {
                 actionListener?.invoke("reconnect")
                 updateOngoingNotification(latestTitle, "Reconnecting to Telegram…")
@@ -69,6 +89,20 @@ class NekoForegroundService : Service() {
                 return START_STICKY
             }
         }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep foreground service & notification alive even if user swipes app from Recents
+        if (running.get()) {
+            try {
+                ensureChannel(latestChannelName)
+                val notification = buildNotification(latestTitle, latestText)
+                startForegroundCompat(notification)
+            } catch (_: Throwable) {
+                // Best effort
+            }
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -156,17 +190,25 @@ class NekoForegroundService : Service() {
         }
         val stopPendingIntent = PendingIntent.getService(this, 102, stopIntent, piFlags)
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val dismissedIntent = Intent(this, NekoForegroundService::class.java).apply {
+            action = ACTION_NOTIFICATION_DISMISSED
+        }
+        val dismissedPendingIntent = PendingIntent.getService(this, 103, dismissedIntent, piFlags)
+
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(resolveSmallIcon())
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setDeleteIntent(dismissedPendingIntent)
             .apply {
                 if (contentPendingIntent != null) {
                     setContentIntent(contentPendingIntent)
@@ -175,6 +217,12 @@ class NekoForegroundService : Service() {
             .addAction(0, "Reconnect", reconnectPendingIntent)
             .addAction(0, "Stop", stopPendingIntent)
             .build()
+
+        notification.flags = notification.flags or
+            Notification.FLAG_ONGOING_EVENT or
+            Notification.FLAG_NO_CLEAR
+
+        return notification
     }
 
     private fun updateOngoingNotification(title: String, text: String) {
@@ -248,6 +296,7 @@ class NekoForegroundService : Service() {
         const val ACTION_UPDATE = "com.nekoub.app.action.UPDATE"
         const val ACTION_RECONNECT = "com.nekoub.app.action.RECONNECT"
         const val ACTION_STOP = "com.nekoub.app.action.STOP"
+        const val ACTION_NOTIFICATION_DISMISSED = "com.nekoub.app.action.NOTIFICATION_DISMISSED"
 
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"

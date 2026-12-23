@@ -11,7 +11,7 @@ import {
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
-import { Eye, EyeOff } from 'lucide-react-native';
+import { Eye, EyeOff, RotateCcw } from 'lucide-react-native';
 import { colors, fontMono, haptic, radii, spacing, typography } from '../theme';
 
 interface FieldInputProps extends Omit<TextInputProps, 'style'> {
@@ -20,6 +20,8 @@ interface FieldInputProps extends Omit<TextInputProps, 'style'> {
   error?: string | null;
   mono?: boolean;
   secret?: boolean;
+  modified?: boolean;
+  onRevert?: () => void;
   containerStyle?: StyleProp<ViewStyle>;
   rightAddon?: React.ReactNode;
 }
@@ -30,6 +32,8 @@ export function FieldInput({
   error,
   mono = false,
   secret = false,
+  modified = false,
+  onRevert,
   containerStyle,
   rightAddon,
   multiline,
@@ -41,11 +45,37 @@ export function FieldInput({
 
   return (
     <View style={[styles.fieldWrap, containerStyle]}>
-      {label ? <Text style={styles.fieldLabel}>{label}</Text> : null}
+      {label || (modified && onRevert) ? (
+        <View style={styles.labelRow}>
+          {label ? (
+            <View style={styles.labelTitleGroup}>
+              <Text style={styles.fieldLabel}>{label}</Text>
+              {modified ? <View style={styles.modifiedDot} /> : null}
+            </View>
+          ) : (
+            <View />
+          )}
+          {modified && onRevert ? (
+            <Pressable
+              onPress={() => {
+                haptic.light();
+                onRevert();
+              }}
+              hitSlop={8}
+              style={styles.revertChip}
+              accessibilityLabel={label ? `Revert ${label}` : 'Revert field'}
+            >
+              <RotateCcw size={11} color={colors.amber} />
+              <Text style={styles.revertChipText}>Revert</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
       <View
         style={[
           styles.inputRow,
           multiline && styles.inputRowMultiline,
+          modified && !focused && !error && styles.inputRowModified,
           focused && styles.inputRowFocused,
           Boolean(error) && styles.inputRowError,
         ]}
@@ -104,6 +134,8 @@ interface SwitchRowProps {
   value: boolean;
   onValueChange: (val: boolean) => void;
   disabled?: boolean;
+  modified?: boolean;
+  onRevert?: () => void;
 }
 
 export function SwitchRow({
@@ -112,11 +144,30 @@ export function SwitchRow({
   value,
   onValueChange,
   disabled = false,
+  modified = false,
+  onRevert,
 }: SwitchRowProps): React.JSX.Element {
   return (
     <View style={styles.switchRow}>
       <View style={styles.switchTextWrap}>
-        <Text style={styles.switchTitle}>{title}</Text>
+        <View style={styles.switchTitleRow}>
+          <Text style={styles.switchTitle}>{title}</Text>
+          {modified ? <View style={styles.modifiedDot} /> : null}
+          {modified && onRevert ? (
+            <Pressable
+              onPress={() => {
+                haptic.light();
+                onRevert();
+              }}
+              hitSlop={8}
+              style={styles.revertChip}
+              accessibilityLabel={`Revert ${title}`}
+            >
+              <RotateCcw size={11} color={colors.amber} />
+              <Text style={styles.revertChipText}>Revert</Text>
+            </Pressable>
+          ) : null}
+        </View>
         {description ? <Text style={styles.switchDesc}>{description}</Text> : null}
       </View>
       <Switch
@@ -143,6 +194,8 @@ interface ChipSelectorProps<T extends string> {
   options: readonly (T | ChipOption<T>)[];
   value: T;
   onChange: (value: T) => void;
+  modified?: boolean;
+  onRevert?: () => void;
   containerStyle?: StyleProp<ViewStyle>;
 }
 
@@ -151,11 +204,38 @@ export function ChipSelector<T extends string>({
   options,
   value,
   onChange,
+  modified = false,
+  onRevert,
   containerStyle,
 }: ChipSelectorProps<T>): React.JSX.Element {
   return (
     <View style={[styles.fieldWrap, containerStyle]}>
-      {label ? <Text style={styles.fieldLabel}>{label}</Text> : null}
+      {label || (modified && onRevert) ? (
+        <View style={styles.labelRow}>
+          {label ? (
+            <View style={styles.labelTitleGroup}>
+              <Text style={styles.fieldLabel}>{label}</Text>
+              {modified ? <View style={styles.modifiedDot} /> : null}
+            </View>
+          ) : (
+            <View />
+          )}
+          {modified && onRevert ? (
+            <Pressable
+              onPress={() => {
+                haptic.light();
+                onRevert();
+              }}
+              hitSlop={8}
+              style={styles.revertChip}
+              accessibilityLabel={label ? `Revert ${label}` : 'Revert selection'}
+            >
+              <RotateCcw size={11} color={colors.amber} />
+              <Text style={styles.revertChipText}>Revert</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
       <View style={styles.chipGrid}>
         {options.map((opt) => {
           const item: ChipOption<T> =
@@ -185,11 +265,45 @@ const styles = StyleSheet.create({
   fieldWrap: {
     marginBottom: spacing.md,
   },
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginBottom: 6,
+  },
+  labelTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
   fieldLabel: {
     fontSize: 12.5,
     fontWeight: '600',
     color: colors.textSecondary,
-    marginBottom: 6,
+  },
+  modifiedDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.amber,
+  },
+  revertChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: radii.pill,
+    backgroundColor: colors.amberSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.35)',
+  },
+  revertChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.amber,
   },
   inputRow: {
     flexDirection: 'row',
@@ -200,6 +314,9 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     paddingHorizontal: spacing.md,
     minHeight: 46,
+  },
+  inputRowModified: {
+    borderColor: 'rgba(251, 191, 36, 0.45)',
   },
   inputRowMultiline: {
     alignItems: 'flex-start',
@@ -248,6 +365,12 @@ const styles = StyleSheet.create({
   },
   switchTextWrap: {
     flex: 1,
+  },
+  switchTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   switchTitle: {
     fontSize: 14,

@@ -10,12 +10,15 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
+import Constants from 'expo-constants';
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   Bot,
   Check,
+  CheckCircle2,
   ChevronRight,
   Copy,
   Eye,
@@ -34,6 +37,7 @@ import {
   Sticker,
   Trash2,
   UserCircle,
+  X,
 } from 'lucide-react-native';
 import type { AiProviderConfig, LogLevel, NekoConfig, ParseMode } from '../../engine/types';
 import {
@@ -41,8 +45,11 @@ import {
   PARSE_MODES,
   TTS_VOICES,
   WHISPER_MODELS,
+  computeDirtySettingsKeys,
   computeStickerPreview,
   getPresetOption,
+  validateSettingsDraft,
+  type SettingsFieldKey,
   type SettingsSectionId,
 } from '../constants/presets';
 import { useEngine } from '../context/EngineContext';
@@ -94,6 +101,13 @@ const AI_QUICK_TEMPLATES: readonly {
   },
 ];
 
+interface FloatingAlertState {
+  tone: 'error' | 'success';
+  title: string;
+  messages: string[];
+  targetSection?: SettingsSectionId;
+}
+
 export function SettingsScreen(): React.JSX.Element {
   const {
     config,
@@ -107,15 +121,22 @@ export function SettingsScreen(): React.JSX.Element {
 
   const scrollRef = useRef<ScrollView | null>(null);
   const sectionOffsets = useRef<Partial<Record<SettingsSectionId, number>>>({});
+  const alertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevConfigRef = useRef<NekoConfig>(config);
+
   const [highlightedSection, setHighlightedSection] = useState<SettingsSectionId | null>(null);
 
-  // Local text draft for smooth zero-lag typing
+  // Local draft state — NO auto-save on typing/blur; explicit Save or per-field Revert only
   const [draft, setDraft] = useState<NekoConfig>(config);
   const [maxSpamText, setMaxSpamText] = useState(String(config.maxSpamCount));
   const [spamDelayText, setSpamDelayText] = useState(String(config.spamDelay));
-  const [debugChatText, setDebugChatText] = useState(String(config.debugChatId || ''));
+  const [debugChatText, setDebugChatText] = useState(config.debugChatId ? String(config.debugChatId) : '');
   const [sampleTheme, setSampleTheme] = useState('anime');
-  const [savedToast, setSavedToast] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Validation errors & floating popup alert
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<SettingsFieldKey, string>>>({});
+  const [floatingAlert, setFloatingAlert] = useState<FloatingAlertState | null>(null);
 
   // Groq multi-key input
   const [newGroqKey, setNewGroqKey] = useState('');
@@ -137,78 +158,264 @@ export function SettingsScreen(): React.JSX.Element {
   const [sessionRevealed, setSessionRevealed] = useState(false);
   const [sessionCopied, setSessionCopied] = useState(false);
 
-  // Sync draft when external config updates (e.g. reload or resetStickerDefaults)
   useEffect(() => {
-    setDraft(config);
-    setMaxSpamText(String(config.maxSpamCount));
-    setSpamDelayText(String(config.spamDelay));
-    setDebugChatText(config.debugChatId ? String(config.debugChatId) : '');
+    return () => {
+      if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
+    };
+  }, []);
+
+  // Merge external config changes into draft WITHOUT clobbering unrelated unsaved edits
+  useEffect(() => {
+    const prev = prevConfigRef.current;
+    prevConfigRef.current = config;
+
+    setDraft((currentDraft) => {
+      const merged: NekoConfig = { ...currentDraft };
+      // Always sync list/account metadata fields managed outside inline text inputs
+      merged.aiProviders = config.aiProviders;
+      merged.groqApiKeys = config.groqApiKeys;
+      merged.accountProfile = config.accountProfile;
+      merged.sessionString = config.sessionString;
+      merged.enabledPlugins = config.enabledPlugins;
+
+      const syncKeys = [
+        'cmdPrefix',
+        'delegatedPrefix',
+        'parseMode',
+        'clientName',
+        'autoStartOnBoot',
+        'aggressiveKeepAlive',
+        'allowShellExec',
+        'botToken',
+        'stickersetBase',
+        'stickersetNameFormat',
+        'stickersetTitleFormat',
+        'themedStickersetShortname',
+        'themedStickersetDisplayName',
+        'aiSystemPrompt',
+        'ttsDefaultVoice',
+        'ttsEdgeVoice',
+        'kokoroBaseUrl',
+        'translateTarget',
+        'translateApiUrl',
+        'groqApiUrl',
+        'transcribeModel',
+        'browserApiUrl',
+        'browserApiKeyHeader',
+        'browserApiKey',
+        'todoistApiToken',
+        'sangmataBot',
+        'debugLogLevel',
+      ] as const;
+
+      for (const key of syncKeys) {
+        if (currentDraft[key] === prev[key]) {
+          (merged as unknown as Record<string, unknown>)[key] = config[key];
+        }
+      }
+      return merged;
+    });
+
+    setMaxSpamText((cur) =>
+      cur.trim() === String(prev.maxSpamCount) ? String(config.maxSpamCount) : cur,
+    );
+    setSpamDelayText((cur) =>
+      cur.trim() === String(prev.spamDelay) ? String(config.spamDelay) : cur,
+    );
+    setDebugChatText((cur) => {
+      const prevStr = prev.debugChatId ? String(prev.debugChatId) : '';
+      return cur.trim() === prevStr ? (config.debugChatId ? String(config.debugChatId) : '') : cur;
+    });
   }, [config]);
+
+  const scrollToSection = useCallback((target: SettingsSectionId) => {
+    setHighlightedSection(target);
+    const y = sectionOffsets.current[target];
+    if (typeof y === 'number') {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - 16), animated: true });
+    }
+    setTimeout(() => setHighlightedSection((cur) => (cur === target ? null : cur)), 2400);
+  }, []);
 
   // Smooth jump to requested section from PluginsScreen "Configure Plugin"
   useEffect(() => {
     if (!settingsTargetSection) return;
     const target = settingsTargetSection;
-    setHighlightedSection(target);
-    const y = sectionOffsets.current[target];
-    if (typeof y === 'number') {
-      scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
-    }
+    scrollToSection(target);
     jumpToSettingsSection(null);
-    const timer = setTimeout(() => setHighlightedSection(null), 2200);
-    return () => clearTimeout(timer);
-  }, [settingsTargetSection, jumpToSettingsSection]);
+  }, [settingsTargetSection, jumpToSettingsSection, scrollToSection]);
 
-  const flashSaved = useCallback(() => {
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 1600);
+  const dismissFloatingAlert = useCallback(() => {
+    if (alertTimerRef.current) {
+      clearTimeout(alertTimerRef.current);
+      alertTimerRef.current = null;
+    }
+    setFloatingAlert(null);
   }, []);
 
-  const persistPatch = useCallback(
-    async (patch: Partial<NekoConfig>) => {
-      setDraft((prev) => ({ ...prev, ...patch }));
-      await updateConfig(patch);
-      flashSaved();
+  const showFloatingAlert = useCallback(
+    (next: FloatingAlertState, autoHideMs?: number) => {
+      if (alertTimerRef.current) {
+        clearTimeout(alertTimerRef.current);
+        alertTimerRef.current = null;
+      }
+      setFloatingAlert(next);
+      if (autoHideMs && autoHideMs > 0) {
+        alertTimerRef.current = setTimeout(() => {
+          alertTimerRef.current = null;
+          setFloatingAlert(null);
+        }, autoHideMs);
+      }
     },
-    [updateConfig, flashSaved],
+    [],
   );
 
-  const handleSaveAllFields = async () => {
-    const parsedMaxSpam = Math.max(1, Number.parseInt(maxSpamText.trim(), 10) || 100);
-    const parsedSpamDelay = Math.max(0, Number.parseFloat(spamDelayText.trim()) || 0.5);
-    const parsedDebugChat = Number.parseInt(debugChatText.trim(), 10) || 0;
+  const numericDraft = useMemo(
+    () => ({ maxSpamText, spamDelayText, debugChatText }),
+    [maxSpamText, spamDelayText, debugChatText],
+  );
 
-    await persistPatch({
-      cmdPrefix: draft.cmdPrefix.trim() || '.$',
-      delegatedPrefix: draft.delegatedPrefix.trim() || ',#?',
-      clientName: draft.clientName.trim() || 'NekoUB',
-      botToken: draft.botToken.trim(),
-      stickersetBase: draft.stickersetBase.trim(),
-      stickersetNameFormat: draft.stickersetNameFormat.trim(),
-      stickersetTitleFormat: draft.stickersetTitleFormat.trim(),
-      themedStickersetShortname: draft.themedStickersetShortname.trim(),
-      themedStickersetDisplayName: draft.themedStickersetDisplayName.trim(),
-      aiSystemPrompt: draft.aiSystemPrompt,
-      ttsEdgeVoice: draft.ttsEdgeVoice.trim() || 'en-US-AriaNeural',
-      kokoroBaseUrl: draft.kokoroBaseUrl.trim() || 'https://kmohzaid-kokoro-tts.hf.space',
-      translateApiUrl:
-        draft.translateApiUrl.trim() ||
-        'https://translate.googleapis.com/translate_a/single',
-      translateTarget: draft.translateTarget.trim() || 'en',
-      groqApiUrl:
-        draft.groqApiUrl.trim() ||
-        'https://api.groq.com/openai/v1/audio/transcriptions',
-      transcribeModel: draft.transcribeModel.trim() || 'whisper-large-v3',
-      browserApiUrl: draft.browserApiUrl.trim() || 'https://ydc-index.io/v1/search',
-      browserApiKey: draft.browserApiKey.trim(),
-      browserApiKeyHeader: draft.browserApiKeyHeader.trim() || 'X-API-Key',
-      todoistApiToken: draft.todoistApiToken.trim(),
-      sangmataBot: draft.sangmataBot.trim().replace(/^@/, '') || 'SangMata_BOT',
-      maxSpamCount: parsedMaxSpam,
-      spamDelay: parsedSpamDelay,
-      debugChatId: parsedDebugChat,
+  const dirtyKeys = useMemo(
+    () => computeDirtySettingsKeys(draft, config, numericDraft),
+    [draft, config, numericDraft],
+  );
+  const dirtyCount = dirtyKeys.size;
+
+  const clearFieldError = useCallback((field: SettingsFieldKey) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
     });
-    haptic.success();
+  }, []);
+
+  const updateField = useCallback(
+    <K extends keyof NekoConfig>(field: K, value: NekoConfig[K]) => {
+      setDraft((prev) => ({ ...prev, [field]: value }));
+      clearFieldError(field as SettingsFieldKey);
+    },
+    [clearFieldError],
+  );
+
+  const revertField = useCallback(
+    (field: SettingsFieldKey) => {
+      clearFieldError(field);
+      if (field === 'maxSpamCount') {
+        setMaxSpamText(String(config.maxSpamCount));
+        return;
+      }
+      if (field === 'spamDelay') {
+        setSpamDelayText(String(config.spamDelay));
+        return;
+      }
+      if (field === 'debugChatId') {
+        setDebugChatText(config.debugChatId ? String(config.debugChatId) : '');
+        return;
+      }
+      setDraft((prev) => ({
+        ...prev,
+        [field]: config[field],
+      }));
+    },
+    [config, clearFieldError],
+  );
+
+  const handleDiscardAll = useCallback(() => {
+    haptic.medium();
+    setDraft(config);
+    setMaxSpamText(String(config.maxSpamCount));
+    setSpamDelayText(String(config.spamDelay));
+    setDebugChatText(config.debugChatId ? String(config.debugChatId) : '');
+    setFieldErrors({});
+    dismissFloatingAlert();
+  }, [config, dismissFloatingAlert]);
+
+  const handleSaveAllFields = async () => {
+    const validation = validateSettingsDraft(draft, numericDraft);
+    if (!validation.valid) {
+      setFieldErrors(validation.fieldErrors);
+      haptic.error();
+      const firstSection = validation.errors[0]?.section;
+      showFloatingAlert({
+        tone: 'error',
+        title:
+          validation.errors.length === 1
+            ? 'Cannot save — invalid setting'
+            : `Cannot save — ${validation.errors.length} invalid settings`,
+        messages: validation.errors.map((e) => e.message),
+        targetSection: firstSection,
+      });
+      if (firstSection) {
+        scrollToSection(firstSection);
+      }
+      return;
+    }
+
+    setFieldErrors({});
+    setSaving(true);
+    try {
+      const nextPatch: Partial<NekoConfig> = {
+        cmdPrefix: draft.cmdPrefix.trim(),
+        delegatedPrefix: draft.delegatedPrefix.trim(),
+        parseMode: draft.parseMode,
+        clientName: draft.clientName.trim(),
+        autoStartOnBoot: draft.autoStartOnBoot,
+        aggressiveKeepAlive: draft.aggressiveKeepAlive,
+        allowShellExec: draft.allowShellExec,
+        botToken: draft.botToken.trim(),
+        stickersetBase: draft.stickersetBase.trim(),
+        stickersetNameFormat: draft.stickersetNameFormat.trim(),
+        stickersetTitleFormat: draft.stickersetTitleFormat.trim(),
+        themedStickersetShortname: draft.themedStickersetShortname.trim(),
+        themedStickersetDisplayName: draft.themedStickersetDisplayName.trim(),
+        aiSystemPrompt: draft.aiSystemPrompt,
+        ttsDefaultVoice: draft.ttsDefaultVoice,
+        ttsEdgeVoice: draft.ttsEdgeVoice.trim() || 'en-US-AriaNeural',
+        kokoroBaseUrl: draft.kokoroBaseUrl.trim() || 'https://kmohzaid-kokoro-tts.hf.space',
+        translateApiUrl:
+          draft.translateApiUrl.trim() ||
+          'https://translate.googleapis.com/translate_a/single',
+        translateTarget: draft.translateTarget.trim(),
+        groqApiUrl:
+          draft.groqApiUrl.trim() ||
+          'https://api.groq.com/openai/v1/audio/transcriptions',
+        transcribeModel: draft.transcribeModel.trim() || 'whisper-large-v3',
+        browserApiUrl: draft.browserApiUrl.trim() || 'https://ydc-index.io/v1/search',
+        browserApiKey: draft.browserApiKey.trim(),
+        browserApiKeyHeader: draft.browserApiKeyHeader.trim() || 'X-API-Key',
+        todoistApiToken: draft.todoistApiToken.trim(),
+        sangmataBot: draft.sangmataBot.trim().replace(/^@/, ''),
+        maxSpamCount: validation.parsed.maxSpamCount,
+        spamDelay: validation.parsed.spamDelay,
+        debugChatId: validation.parsed.debugChatId,
+        debugLogLevel: draft.debugLogLevel,
+      };
+
+      const saved = await updateConfig(nextPatch);
+      setDraft(saved);
+      setMaxSpamText(String(saved.maxSpamCount));
+      setSpamDelayText(String(saved.spamDelay));
+      setDebugChatText(saved.debugChatId ? String(saved.debugChatId) : '');
+      haptic.success();
+      showFloatingAlert(
+        {
+          tone: 'success',
+          title: 'Settings saved',
+          messages: ['Your updated configuration is now active.'],
+        },
+        2400,
+      );
+    } catch (err) {
+      haptic.error();
+      showFloatingAlert({
+        tone: 'error',
+        title: 'Failed to save settings',
+        messages: [err instanceof Error ? err.message : String(err)],
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   // Sticker Live Preview
@@ -218,7 +425,7 @@ export function SettingsScreen(): React.JSX.Element {
     [draft, profile, sampleTheme],
   );
 
-  // AI Provider CRUD + Reorder
+  // AI Provider CRUD + Reorder (explicit modal / action buttons)
   const openAddProvider = () => {
     setEditingProviderId(null);
     setProvName('');
@@ -256,7 +463,7 @@ export function SettingsScreen(): React.JSX.Element {
       return;
     }
 
-    const nextList = [...draft.aiProviders];
+    const nextList = [...config.aiProviders];
     if (editingProviderId) {
       const idx = nextList.findIndex((p) => p.id === editingProviderId);
       if (idx >= 0) {
@@ -278,19 +485,27 @@ export function SettingsScreen(): React.JSX.Element {
       });
     }
 
-    await persistPatch({ aiProviders: nextList });
+    await updateConfig({ aiProviders: nextList });
     haptic.success();
     setProviderModalOpen(false);
+    showFloatingAlert(
+      {
+        tone: 'success',
+        title: editingProviderId ? 'AI provider updated' : 'AI provider added',
+        messages: [`${name} (${model})`],
+      },
+      2200,
+    );
   };
 
   const moveProvider = async (index: number, delta: -1 | 1) => {
     const target = index + delta;
-    if (target < 0 || target >= draft.aiProviders.length) return;
-    const next = [...draft.aiProviders];
+    if (target < 0 || target >= config.aiProviders.length) return;
+    const next = [...config.aiProviders];
     const [item] = next.splice(index, 1);
     next.splice(target, 0, item);
     haptic.selection();
-    await persistPatch({ aiProviders: next });
+    await updateConfig({ aiProviders: next });
   };
 
   const deleteProvider = (provider: AiProviderConfig) => {
@@ -300,9 +515,9 @@ export function SettingsScreen(): React.JSX.Element {
         text: 'Remove',
         style: 'destructive',
         onPress: async () => {
-          const next = draft.aiProviders.filter((p) => p.id !== provider.id);
+          const next = config.aiProviders.filter((p) => p.id !== provider.id);
           haptic.medium();
-          await persistPatch({ aiProviders: next });
+          await updateConfig({ aiProviders: next });
         },
       },
     ]);
@@ -312,20 +527,28 @@ export function SettingsScreen(): React.JSX.Element {
   const addGroqKey = async () => {
     const k = newGroqKey.trim();
     if (!k) return;
-    if (draft.groqApiKeys.includes(k)) {
+    if (config.groqApiKeys.includes(k)) {
       setNewGroqKey('');
       return;
     }
-    const next = [...draft.groqApiKeys, k];
+    const next = [...config.groqApiKeys, k];
     setNewGroqKey('');
     haptic.success();
-    await persistPatch({ groqApiKeys: next });
+    await updateConfig({ groqApiKeys: next });
+    showFloatingAlert(
+      {
+        tone: 'success',
+        title: 'Groq API key added',
+        messages: [`${next.length} key(s) configured for transcription rotation.`],
+      },
+      2000,
+    );
   };
 
   const removeGroqKey = async (idx: number) => {
-    const next = draft.groqApiKeys.filter((_, i) => i !== idx);
+    const next = config.groqApiKeys.filter((_, i) => i !== idx);
     haptic.light();
-    await persistPatch({ groqApiKeys: next });
+    await updateConfig({ groqApiKeys: next });
   };
 
   // Voice picker search
@@ -344,6 +567,7 @@ export function SettingsScreen(): React.JSX.Element {
     TTS_VOICES.find((v) => v.id === draft.ttsDefaultVoice) ?? TTS_VOICES[0];
 
   const activePreset = getPresetOption(config.presetId);
+  const appVersion = Constants.expoConfig?.version ?? '2.0.2';
 
   const handleCopySession = async () => {
     if (!config.sessionString) return;
@@ -371,36 +595,102 @@ export function SettingsScreen(): React.JSX.Element {
     );
   };
 
-  const registerSection = (id: SettingsSectionId) => (e: { nativeEvent: { layout: { y: number } } }) => {
-    sectionOffsets.current[id] = e.nativeEvent.layout.y;
-  };
+  const registerSection =
+    (id: SettingsSectionId) => (e: { nativeEvent: { layout: { y: number } } }) => {
+      sectionOffsets.current[id] = e.nativeEvent.layout.y;
+    };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       {/* Top Bar */}
       <View style={styles.header}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={styles.title}>Settings</Text>
-          <Text style={styles.subtitle}>All preferences stored encrypted on device</Text>
+          <Text style={styles.subtitle}>
+            {dirtyCount > 0
+              ? `${dirtyCount} unsaved change${dirtyCount > 1 ? 's' : ''} — tap Save or Revert`
+              : 'Manual save • all preferences encrypted on device'}
+          </Text>
         </View>
         <Button
-          label={savedToast ? 'Saved' : 'Save'}
-          variant={savedToast ? 'secondary' : 'primary'}
+          label={dirtyCount > 0 ? `Save (${dirtyCount})` : 'Save'}
+          variant={dirtyCount > 0 ? 'primary' : 'secondary'}
           compact
+          loading={saving}
+          disabled={dirtyCount === 0 && Object.keys(fieldErrors).length === 0}
           icon={
-            savedToast ? (
-              <Check size={14} color={colors.mint} />
-            ) : (
-              <Save size={14} color={colors.textInverse} />
-            )
+            <Save
+              size={14}
+              color={dirtyCount > 0 ? colors.textInverse : colors.lavender}
+            />
           }
           onPress={handleSaveAllFields}
         />
       </View>
 
+      {/* Floating Top Validation Error / Success Popup Alert */}
+      {floatingAlert ? (
+        <View style={styles.floatingAlertHost} pointerEvents="box-none">
+          <Pressable
+            onPress={() => {
+              if (floatingAlert.targetSection) {
+                scrollToSection(floatingAlert.targetSection);
+              }
+            }}
+            style={[
+              styles.floatingAlertCard,
+              floatingAlert.tone === 'error'
+                ? styles.floatingAlertError
+                : styles.floatingAlertSuccess,
+            ]}
+          >
+            <View style={styles.floatingAlertIconWrap}>
+              {floatingAlert.tone === 'error' ? (
+                <AlertCircle size={20} color={colors.coral} />
+              ) : (
+                <CheckCircle2 size={20} color={colors.mint} />
+              )}
+            </View>
+            <View style={styles.floatingAlertBody}>
+              <Text
+                style={[
+                  styles.floatingAlertTitle,
+                  floatingAlert.tone === 'error'
+                    ? { color: colors.coral }
+                    : { color: colors.mint },
+                ]}
+              >
+                {floatingAlert.title}
+              </Text>
+              {floatingAlert.messages.slice(0, 4).map((msg, idx) => (
+                <Text key={idx} style={styles.floatingAlertLine}>
+                  {floatingAlert.messages.length > 1 ? `• ${msg}` : msg}
+                </Text>
+              ))}
+              {floatingAlert.messages.length > 4 ? (
+                <Text style={styles.floatingAlertMore}>
+                  +{floatingAlert.messages.length - 4} more issue(s) highlighted below
+                </Text>
+              ) : null}
+            </View>
+            <Pressable
+              onPress={dismissFloatingAlert}
+              hitSlop={10}
+              style={styles.floatingAlertClose}
+              accessibilityLabel="Dismiss alert"
+            >
+              <X size={16} color={colors.textSecondary} />
+            </Pressable>
+          </Pressable>
+        </View>
+      ) : null}
+
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          dirtyCount > 0 && { paddingBottom: spacing.xxxl + 84 },
+        ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -412,8 +702,10 @@ export function SettingsScreen(): React.JSX.Element {
               <FieldInput
                 label="Owner Prefixes"
                 value={draft.cmdPrefix}
-                onChangeText={(v) => setDraft((p) => ({ ...p, cmdPrefix: v }))}
-                onEndEditing={() => void persistPatch({ cmdPrefix: draft.cmdPrefix.trim() || '.$' })}
+                onChangeText={(v) => updateField('cmdPrefix', v)}
+                modified={dirtyKeys.has('cmdPrefix')}
+                onRevert={() => revertField('cmdPrefix')}
+                error={fieldErrors.cmdPrefix}
                 placeholder=".$"
                 mono
                 autoCapitalize="none"
@@ -424,10 +716,10 @@ export function SettingsScreen(): React.JSX.Element {
               <FieldInput
                 label="Delegated Prefixes"
                 value={draft.delegatedPrefix}
-                onChangeText={(v) => setDraft((p) => ({ ...p, delegatedPrefix: v }))}
-                onEndEditing={() =>
-                  void persistPatch({ delegatedPrefix: draft.delegatedPrefix.trim() || ',#?' })
-                }
+                onChangeText={(v) => updateField('delegatedPrefix', v)}
+                modified={dirtyKeys.has('delegatedPrefix')}
+                onRevert={() => revertField('delegatedPrefix')}
+                error={fieldErrors.delegatedPrefix}
                 placeholder=",#?"
                 mono
                 autoCapitalize="none"
@@ -441,14 +733,18 @@ export function SettingsScreen(): React.JSX.Element {
               label="Default Parse Mode"
               options={PARSE_MODES}
               value={draft.parseMode}
-              onChange={(parseMode) => void persistPatch({ parseMode })}
+              onChange={(parseMode) => updateField('parseMode', parseMode)}
+              modified={dirtyKeys.has('parseMode')}
+              onRevert={() => revertField('parseMode')}
             />
 
             <FieldInput
               label="Client Display Name"
               value={draft.clientName}
-              onChangeText={(v) => setDraft((p) => ({ ...p, clientName: v }))}
-              onEndEditing={() => void persistPatch({ clientName: draft.clientName.trim() || 'NekoUB' })}
+              onChangeText={(v) => updateField('clientName', v)}
+              modified={dirtyKeys.has('clientName')}
+              onRevert={() => revertField('clientName')}
+              error={fieldErrors.clientName}
               placeholder="NekoUB"
             />
 
@@ -458,7 +754,9 @@ export function SettingsScreen(): React.JSX.Element {
               title="Auto-Start on Device Boot"
               description="Automatically launch the Foreground Service & reconnect after Android restarts."
               value={draft.autoStartOnBoot}
-              onValueChange={(autoStartOnBoot) => void persistPatch({ autoStartOnBoot })}
+              onValueChange={(v) => updateField('autoStartOnBoot', v)}
+              modified={dirtyKeys.has('autoStartOnBoot')}
+              onRevert={() => revertField('autoStartOnBoot')}
             />
 
             <Divider />
@@ -467,7 +765,9 @@ export function SettingsScreen(): React.JSX.Element {
               title="Aggressive Keep-Alive WakeLock"
               description="Hold a partial CPU & Wi-Fi WakeLock for instant response during deep Doze (uses more battery)."
               value={draft.aggressiveKeepAlive}
-              onValueChange={(aggressiveKeepAlive) => void persistPatch({ aggressiveKeepAlive })}
+              onValueChange={(v) => updateField('aggressiveKeepAlive', v)}
+              modified={dirtyKeys.has('aggressiveKeepAlive')}
+              onRevert={() => revertField('aggressiveKeepAlive')}
             />
 
             <Divider />
@@ -476,7 +776,9 @@ export function SettingsScreen(): React.JSX.Element {
               title="Allow Shell .exec Commands"
               description="Permit owner & sudoers to execute sandboxed Android shell commands via .exec."
               value={draft.allowShellExec}
-              onValueChange={(allowShellExec) => void persistPatch({ allowShellExec })}
+              onValueChange={(v) => updateField('allowShellExec', v)}
+              modified={dirtyKeys.has('allowShellExec')}
+              onRevert={() => revertField('allowShellExec')}
             />
 
             <Divider />
@@ -484,8 +786,10 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Optional Assistant Bot Token"
               value={draft.botToken}
-              onChangeText={(v) => setDraft((p) => ({ ...p, botToken: v }))}
-              onEndEditing={() => void persistPatch({ botToken: draft.botToken.trim() })}
+              onChangeText={(v) => updateField('botToken', v)}
+              modified={dirtyKeys.has('botToken')}
+              onRevert={() => revertField('botToken')}
+              error={fieldErrors.botToken}
               placeholder="123456:ABC-DEF... (leave empty if unused)"
               hint="Enables interactive inline .help menus & .ai streaming guest chat via @BotFather."
               mono
@@ -510,8 +814,27 @@ export function SettingsScreen(): React.JSX.Element {
                 icon={<RotateCcw size={12} color={colors.textSecondary} />}
                 onPress={async () => {
                   haptic.medium();
-                  await resetStickerDefaults();
-                  flashSaved();
+                  const reset = await resetStickerDefaults();
+                  setDraft((prev) => ({
+                    ...prev,
+                    stickersetBase: reset.stickersetBase,
+                    stickersetNameFormat: reset.stickersetNameFormat,
+                    stickersetTitleFormat: reset.stickersetTitleFormat,
+                    themedStickersetShortname: reset.themedStickersetShortname,
+                    themedStickersetDisplayName: reset.themedStickersetDisplayName,
+                  }));
+                  clearFieldError('stickersetNameFormat');
+                  clearFieldError('stickersetTitleFormat');
+                  clearFieldError('themedStickersetShortname');
+                  clearFieldError('themedStickersetDisplayName');
+                  showFloatingAlert(
+                    {
+                      tone: 'success',
+                      title: 'Sticker defaults restored',
+                      messages: ['Pack templates reset from your Telegram profile.'],
+                    },
+                    2200,
+                  );
                 }}
               />
             }
@@ -520,8 +843,9 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Pack Base Name"
               value={draft.stickersetBase}
-              onChangeText={(v) => setDraft((p) => ({ ...p, stickersetBase: v }))}
-              onEndEditing={() => void persistPatch({ stickersetBase: draft.stickersetBase.trim() })}
+              onChangeText={(v) => updateField('stickersetBase', v)}
+              modified={dirtyKeys.has('stickersetBase')}
+              onRevert={() => revertField('stickersetBase')}
               placeholder={stickerPreview.effectiveBase}
               hint="Auto-populated from your Telegram @username or profile name when blank."
             />
@@ -529,11 +853,12 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Regular Pack Short Name Format"
               value={draft.stickersetNameFormat}
-              onChangeText={(v) => setDraft((p) => ({ ...p, stickersetNameFormat: v }))}
-              onEndEditing={() =>
-                void persistPatch({ stickersetNameFormat: draft.stickersetNameFormat.trim() })
-              }
+              onChangeText={(v) => updateField('stickersetNameFormat', v)}
+              modified={dirtyKeys.has('stickersetNameFormat')}
+              onRevert={() => revertField('stickersetNameFormat')}
+              error={fieldErrors.stickersetNameFormat}
               placeholder="{user_id}_vol{index}"
+              hint="Must include {index} when customized (blank uses default)."
               mono
               autoCapitalize="none"
               autoCorrect={false}
@@ -542,23 +867,23 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Regular Pack Title Format"
               value={draft.stickersetTitleFormat}
-              onChangeText={(v) => setDraft((p) => ({ ...p, stickersetTitleFormat: v }))}
-              onEndEditing={() =>
-                void persistPatch({ stickersetTitleFormat: draft.stickersetTitleFormat.trim() })
-              }
+              onChangeText={(v) => updateField('stickersetTitleFormat', v)}
+              modified={dirtyKeys.has('stickersetTitleFormat')}
+              onRevert={() => revertField('stickersetTitleFormat')}
+              error={fieldErrors.stickersetTitleFormat}
               placeholder="{base}'s Pack Vol. {index}"
+              hint="Must include {index} when customized."
             />
 
             <FieldInput
               label="Themed Pack Short Name Format"
               value={draft.themedStickersetShortname}
-              onChangeText={(v) => setDraft((p) => ({ ...p, themedStickersetShortname: v }))}
-              onEndEditing={() =>
-                void persistPatch({
-                  themedStickersetShortname: draft.themedStickersetShortname.trim(),
-                })
-              }
+              onChangeText={(v) => updateField('themedStickersetShortname', v)}
+              modified={dirtyKeys.has('themedStickersetShortname')}
+              onRevert={() => revertField('themedStickersetShortname')}
+              error={fieldErrors.themedStickersetShortname}
               placeholder="{user_id}_{suffix}_vol{index}"
+              hint="Must include both {suffix} and {index} when customized."
               mono
               autoCapitalize="none"
               autoCorrect={false}
@@ -567,12 +892,10 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Themed Pack Title Format"
               value={draft.themedStickersetDisplayName}
-              onChangeText={(v) => setDraft((p) => ({ ...p, themedStickersetDisplayName: v }))}
-              onEndEditing={() =>
-                void persistPatch({
-                  themedStickersetDisplayName: draft.themedStickersetDisplayName.trim(),
-                })
-              }
+              onChangeText={(v) => updateField('themedStickersetDisplayName', v)}
+              modified={dirtyKeys.has('themedStickersetDisplayName')}
+              onRevert={() => revertField('themedStickersetDisplayName')}
+              error={fieldErrors.themedStickersetDisplayName}
               placeholder="{base}'s {suffix} Pack Vol. {index}"
               hint="Placeholders: {user_id}, {first_name}, {username}, {base}, {suffix}, {index}"
             />
@@ -594,7 +917,9 @@ export function SettingsScreen(): React.JSX.Element {
 
               <View style={styles.previewRow}>
                 <View style={styles.themePreviewHeader}>
-                  <Text style={styles.previewLabel}>Themed (.kang -t {sampleTheme || 'anime'})</Text>
+                  <Text style={styles.previewLabel}>
+                    Themed (.kang -t {sampleTheme || 'anime'})
+                  </Text>
                   <View style={styles.themePills}>
                     {['anime', 'memes', 'cats'].map((t) => (
                       <Pressable
@@ -656,7 +981,7 @@ export function SettingsScreen(): React.JSX.Element {
               Requests automatically fail over from top to bottom when a provider times out or returns an error.
             </Text>
 
-            {draft.aiProviders.length === 0 ? (
+            {config.aiProviders.length === 0 ? (
               <View style={styles.emptyInline}>
                 <Text style={styles.emptyInlineText}>
                   No AI providers configured yet. Tap "Add Provider" to connect OpenRouter, Groq, OpenAI, or any OpenAI-compatible API.
@@ -664,7 +989,7 @@ export function SettingsScreen(): React.JSX.Element {
               </View>
             ) : (
               <View style={styles.providerList}>
-                {draft.aiProviders.map((prov, index) => (
+                {config.aiProviders.map((prov, index) => (
                   <View key={prov.id} style={styles.providerCard}>
                     <View style={styles.providerTop}>
                       <StatusPill
@@ -682,10 +1007,10 @@ export function SettingsScreen(): React.JSX.Element {
                         </Pressable>
                         <Pressable
                           onPress={() => void moveProvider(index, 1)}
-                          disabled={index === draft.aiProviders.length - 1}
+                          disabled={index === config.aiProviders.length - 1}
                           style={[
                             styles.iconBtn,
-                            index === draft.aiProviders.length - 1 && styles.iconBtnDisabled,
+                            index === config.aiProviders.length - 1 && styles.iconBtnDisabled,
                           ]}
                         >
                           <ArrowDown size={14} color={colors.textSecondary} />
@@ -721,8 +1046,9 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Default System Prompt"
               value={draft.aiSystemPrompt}
-              onChangeText={(v) => setDraft((p) => ({ ...p, aiSystemPrompt: v }))}
-              onEndEditing={() => void persistPatch({ aiSystemPrompt: draft.aiSystemPrompt })}
+              onChangeText={(v) => updateField('aiSystemPrompt', v)}
+              modified={dirtyKeys.has('aiSystemPrompt')}
+              onRevert={() => revertField('aiSystemPrompt')}
               placeholder="You are a helpful, concise assistant."
               multiline
               containerStyle={{ marginBottom: 0 }}
@@ -734,14 +1060,35 @@ export function SettingsScreen(): React.JSX.Element {
         <View onLayout={registerSection('tts')}>
           <GroupTitle icon={<Mic size={16} color={colors.mint} />} title="TTS & Voice (.say, .vn)" />
           <Card accent={highlightedSection === 'tts' ? 'sakura' : 'none'} style={styles.card}>
-            <Text style={styles.fieldLabelStandalone}>Default Voice (28 Kokoro + Edge)</Text>
+            <View style={styles.standaloneLabelRow}>
+              <View style={styles.standaloneLabelLeft}>
+                <Text style={styles.fieldLabelStandalone}>Default Voice (28 Kokoro + Edge)</Text>
+                {dirtyKeys.has('ttsDefaultVoice') ? <View style={styles.modifiedDotInline} /> : null}
+              </View>
+              {dirtyKeys.has('ttsDefaultVoice') ? (
+                <Pressable
+                  onPress={() => {
+                    haptic.light();
+                    revertField('ttsDefaultVoice');
+                  }}
+                  hitSlop={8}
+                  style={styles.revertChipInline}
+                >
+                  <RotateCcw size={11} color={colors.amber} />
+                  <Text style={styles.revertChipInlineText}>Revert</Text>
+                </Pressable>
+              ) : null}
+            </View>
             <Pressable
               onPress={() => {
                 haptic.light();
                 setVoiceSearch('');
                 setVoiceModalOpen(true);
               }}
-              style={styles.selectorButton}
+              style={[
+                styles.selectorButton,
+                dirtyKeys.has('ttsDefaultVoice') && styles.selectorButtonModified,
+              ]}
             >
               <View>
                 <Text style={styles.selectorValue}>{activeVoiceObj.label}</Text>
@@ -755,10 +1102,9 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Edge TTS Voice"
               value={draft.ttsEdgeVoice}
-              onChangeText={(v) => setDraft((p) => ({ ...p, ttsEdgeVoice: v }))}
-              onEndEditing={() =>
-                void persistPatch({ ttsEdgeVoice: draft.ttsEdgeVoice.trim() || 'en-US-AriaNeural' })
-              }
+              onChangeText={(v) => updateField('ttsEdgeVoice', v)}
+              modified={dirtyKeys.has('ttsEdgeVoice')}
+              onRevert={() => revertField('ttsEdgeVoice')}
               placeholder="en-US-AriaNeural"
               mono
               autoCapitalize="none"
@@ -768,12 +1114,10 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Kokoro Space URL"
               value={draft.kokoroBaseUrl}
-              onChangeText={(v) => setDraft((p) => ({ ...p, kokoroBaseUrl: v }))}
-              onEndEditing={() =>
-                void persistPatch({
-                  kokoroBaseUrl: draft.kokoroBaseUrl.trim() || 'https://kmohzaid-kokoro-tts.hf.space',
-                })
-              }
+              onChangeText={(v) => updateField('kokoroBaseUrl', v)}
+              modified={dirtyKeys.has('kokoroBaseUrl')}
+              onRevert={() => revertField('kokoroBaseUrl')}
+              error={fieldErrors.kokoroBaseUrl}
               placeholder="https://kmohzaid-kokoro-tts.hf.space"
               mono
               autoCapitalize="none"
@@ -796,10 +1140,10 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Default Target Language"
               value={draft.translateTarget}
-              onChangeText={(v) => setDraft((p) => ({ ...p, translateTarget: v }))}
-              onEndEditing={() =>
-                void persistPatch({ translateTarget: draft.translateTarget.trim() || 'en' })
-              }
+              onChangeText={(v) => updateField('translateTarget', v)}
+              modified={dirtyKeys.has('translateTarget')}
+              onRevert={() => revertField('translateTarget')}
+              error={fieldErrors.translateTarget}
               placeholder="en"
               mono
               autoCapitalize="none"
@@ -811,7 +1155,7 @@ export function SettingsScreen(): React.JSX.Element {
                   key={lang}
                   onPress={() => {
                     haptic.selection();
-                    void persistPatch({ translateTarget: lang });
+                    updateField('translateTarget', lang);
                   }}
                   style={[
                     styles.miniChip,
@@ -833,14 +1177,10 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Translate API URL"
               value={draft.translateApiUrl}
-              onChangeText={(v) => setDraft((p) => ({ ...p, translateApiUrl: v }))}
-              onEndEditing={() =>
-                void persistPatch({
-                  translateApiUrl:
-                    draft.translateApiUrl.trim() ||
-                    'https://translate.googleapis.com/translate_a/single',
-                })
-              }
+              onChangeText={(v) => updateField('translateApiUrl', v)}
+              modified={dirtyKeys.has('translateApiUrl')}
+              onRevert={() => revertField('translateApiUrl')}
+              error={fieldErrors.translateApiUrl}
               mono
               autoCapitalize="none"
               autoCorrect={false}
@@ -851,14 +1191,10 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Groq Whisper API URL"
               value={draft.groqApiUrl}
-              onChangeText={(v) => setDraft((p) => ({ ...p, groqApiUrl: v }))}
-              onEndEditing={() =>
-                void persistPatch({
-                  groqApiUrl:
-                    draft.groqApiUrl.trim() ||
-                    'https://api.groq.com/openai/v1/audio/transcriptions',
-                })
-              }
+              onChangeText={(v) => updateField('groqApiUrl', v)}
+              modified={dirtyKeys.has('groqApiUrl')}
+              onRevert={() => revertField('groqApiUrl')}
+              error={fieldErrors.groqApiUrl}
               mono
               autoCapitalize="none"
               autoCorrect={false}
@@ -868,15 +1204,17 @@ export function SettingsScreen(): React.JSX.Element {
               label="Whisper Transcription Model"
               options={WHISPER_MODELS}
               value={draft.transcribeModel}
-              onChange={(transcribeModel) => void persistPatch({ transcribeModel })}
+              onChange={(transcribeModel) => updateField('transcribeModel', transcribeModel)}
+              modified={dirtyKeys.has('transcribeModel')}
+              onRevert={() => revertField('transcribeModel')}
             />
 
             <Text style={styles.fieldLabelStandalone}>
-              Groq API Keys ({draft.groqApiKeys.length} configured for rotation)
+              Groq API Keys ({config.groqApiKeys.length} configured for rotation)
             </Text>
-            {draft.groqApiKeys.length > 0 ? (
+            {config.groqApiKeys.length > 0 ? (
               <View style={styles.keyChipsWrap}>
-                {draft.groqApiKeys.map((key, idx) => (
+                {config.groqApiKeys.map((key, idx) => (
                   <View key={`${idx}-${key.slice(-4)}`} style={styles.keyRow}>
                     <Text style={styles.keyMask}>
                       #{idx + 1}  {maskSecret(key)}
@@ -933,12 +1271,10 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Search API URL"
               value={draft.browserApiUrl}
-              onChangeText={(v) => setDraft((p) => ({ ...p, browserApiUrl: v }))}
-              onEndEditing={() =>
-                void persistPatch({
-                  browserApiUrl: draft.browserApiUrl.trim() || 'https://ydc-index.io/v1/search',
-                })
-              }
+              onChangeText={(v) => updateField('browserApiUrl', v)}
+              modified={dirtyKeys.has('browserApiUrl')}
+              onRevert={() => revertField('browserApiUrl')}
+              error={fieldErrors.browserApiUrl}
               mono
               autoCapitalize="none"
               autoCorrect={false}
@@ -947,12 +1283,9 @@ export function SettingsScreen(): React.JSX.Element {
               <FieldInput
                 label="API Key Header"
                 value={draft.browserApiKeyHeader}
-                onChangeText={(v) => setDraft((p) => ({ ...p, browserApiKeyHeader: v }))}
-                onEndEditing={() =>
-                  void persistPatch({
-                    browserApiKeyHeader: draft.browserApiKeyHeader.trim() || 'X-API-Key',
-                  })
-                }
+                onChangeText={(v) => updateField('browserApiKeyHeader', v)}
+                modified={dirtyKeys.has('browserApiKeyHeader')}
+                onRevert={() => revertField('browserApiKeyHeader')}
                 placeholder="X-API-Key"
                 mono
                 autoCapitalize="none"
@@ -961,10 +1294,9 @@ export function SettingsScreen(): React.JSX.Element {
               <FieldInput
                 label="Search API Key"
                 value={draft.browserApiKey}
-                onChangeText={(v) => setDraft((p) => ({ ...p, browserApiKey: v }))}
-                onEndEditing={() =>
-                  void persistPatch({ browserApiKey: draft.browserApiKey.trim() })
-                }
+                onChangeText={(v) => updateField('browserApiKey', v)}
+                modified={dirtyKeys.has('browserApiKey')}
+                onRevert={() => revertField('browserApiKey')}
                 placeholder="Secret key"
                 secret
                 mono
@@ -979,10 +1311,9 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Todoist API Token"
               value={draft.todoistApiToken}
-              onChangeText={(v) => setDraft((p) => ({ ...p, todoistApiToken: v }))}
-              onEndEditing={() =>
-                void persistPatch({ todoistApiToken: draft.todoistApiToken.trim() })
-              }
+              onChangeText={(v) => updateField('todoistApiToken', v)}
+              modified={dirtyKeys.has('todoistApiToken')}
+              onRevert={() => revertField('todoistApiToken')}
               placeholder="Paste Todoist personal API token"
               secret
               mono
@@ -996,12 +1327,10 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="SangMata Bot Username"
               value={draft.sangmataBot}
-              onChangeText={(v) => setDraft((p) => ({ ...p, sangmataBot: v }))}
-              onEndEditing={() =>
-                void persistPatch({
-                  sangmataBot: draft.sangmataBot.trim().replace(/^@/, '') || 'SangMata_BOT',
-                })
-              }
+              onChangeText={(v) => updateField('sangmataBot', v)}
+              modified={dirtyKeys.has('sangmataBot')}
+              onRevert={() => revertField('sangmataBot')}
+              error={fieldErrors.sangmataBot}
               placeholder="SangMata_BOT"
               mono
               autoCapitalize="none"
@@ -1012,12 +1341,13 @@ export function SettingsScreen(): React.JSX.Element {
               <FieldInput
                 label="Max Spam Count"
                 value={maxSpamText}
-                onChangeText={setMaxSpamText}
-                onEndEditing={() =>
-                  void persistPatch({
-                    maxSpamCount: Math.max(1, Number.parseInt(maxSpamText.trim(), 10) || 100),
-                  })
-                }
+                onChangeText={(v) => {
+                  setMaxSpamText(v);
+                  clearFieldError('maxSpamCount');
+                }}
+                modified={dirtyKeys.has('maxSpamCount')}
+                onRevert={() => revertField('maxSpamCount')}
+                error={fieldErrors.maxSpamCount}
                 keyboardType="number-pad"
                 mono
                 containerStyle={styles.colHalf}
@@ -1025,12 +1355,13 @@ export function SettingsScreen(): React.JSX.Element {
               <FieldInput
                 label="Spam Delay (sec)"
                 value={spamDelayText}
-                onChangeText={setSpamDelayText}
-                onEndEditing={() =>
-                  void persistPatch({
-                    spamDelay: Math.max(0, Number.parseFloat(spamDelayText.trim()) || 0.5),
-                  })
-                }
+                onChangeText={(v) => {
+                  setSpamDelayText(v);
+                  clearFieldError('spamDelay');
+                }}
+                modified={dirtyKeys.has('spamDelay')}
+                onRevert={() => revertField('spamDelay')}
+                error={fieldErrors.spamDelay}
                 keyboardType="decimal-pad"
                 mono
                 containerStyle={styles.colHalf}
@@ -1043,12 +1374,13 @@ export function SettingsScreen(): React.JSX.Element {
             <FieldInput
               label="Debug Chat ID (0 = disabled)"
               value={debugChatText}
-              onChangeText={setDebugChatText}
-              onEndEditing={() =>
-                void persistPatch({
-                  debugChatId: Number.parseInt(debugChatText.trim(), 10) || 0,
-                })
-              }
+              onChangeText={(v) => {
+                setDebugChatText(v);
+                clearFieldError('debugChatId');
+              }}
+              modified={dirtyKeys.has('debugChatId')}
+              onRevert={() => revertField('debugChatId')}
+              error={fieldErrors.debugChatId}
               placeholder="0 or -1001234567890"
               keyboardType="numbers-and-punctuation"
               mono
@@ -1058,7 +1390,9 @@ export function SettingsScreen(): React.JSX.Element {
               label="Debug Log Level"
               options={LOG_LEVELS}
               value={draft.debugLogLevel}
-              onChange={(debugLogLevel) => void persistPatch({ debugLogLevel })}
+              onChange={(debugLogLevel) => updateField('debugLogLevel', debugLogLevel)}
+              modified={dirtyKeys.has('debugLogLevel')}
+              onRevert={() => revertField('debugLogLevel')}
               containerStyle={{ marginBottom: 0 }}
             />
           </Card>
@@ -1088,7 +1422,11 @@ export function SettingsScreen(): React.JSX.Element {
             {/* Session String Export */}
             <Text style={styles.fieldLabelStandalone}>Export Session String</Text>
             <View style={styles.sessionBox}>
-              <Text style={styles.sessionText} numberOfLines={sessionRevealed ? 6 : 2} selectable={sessionRevealed}>
+              <Text
+                style={styles.sessionText}
+                numberOfLines={sessionRevealed ? 6 : 2}
+                selectable={sessionRevealed}
+              >
                 {config.sessionString
                   ? sessionRevealed
                     ? config.sessionString
@@ -1150,7 +1488,7 @@ export function SettingsScreen(): React.JSX.Element {
               <View style={{ flex: 1 }}>
                 <View style={styles.aboutTitleRow}>
                   <Text style={styles.aboutTitle}>NekoUB</Text>
-                  <StatusPill label="v2.0.0" tone="sakura" compact />
+                  <StatusPill label={`v${appVersion}`} tone="sakura" compact />
                 </View>
                 <Text style={styles.aboutTagline}>
                   A cute and powerful Telegram Userbot with a modular plugin system.
@@ -1166,6 +1504,38 @@ export function SettingsScreen(): React.JSX.Element {
           </Card>
         </View>
       </ScrollView>
+
+      {/* Floating Unsaved Changes Action Bar */}
+      {dirtyCount > 0 ? (
+        <View style={styles.unsavedBarHost} pointerEvents="box-none">
+          <View style={styles.unsavedBar}>
+            <View style={styles.unsavedBarLeft}>
+              <View style={styles.unsavedPulseDot} />
+              <Text style={styles.unsavedBarText}>
+                {dirtyCount} unsaved {dirtyCount === 1 ? 'change' : 'changes'}
+              </Text>
+            </View>
+            <View style={styles.unsavedBarActions}>
+              <Button
+                label="Discard"
+                variant="outline"
+                compact
+                icon={<RotateCcw size={13} color={colors.textSecondary} />}
+                onPress={handleDiscardAll}
+                disabled={saving}
+              />
+              <Button
+                label="Save"
+                variant="primary"
+                compact
+                loading={saving}
+                icon={<Save size={13} color={colors.textInverse} />}
+                onPress={handleSaveAllFields}
+              />
+            </View>
+          </View>
+        </View>
+      ) : null}
 
       {/* AI Provider Add/Edit Modal */}
       <ModalSheet
@@ -1260,7 +1630,7 @@ export function SettingsScreen(): React.JSX.Element {
                       key={voice.id}
                       onPress={() => {
                         haptic.selection();
-                        void persistPatch({ ttsDefaultVoice: voice.id });
+                        updateField('ttsDefaultVoice', voice.id);
                         setVoiceModalOpen(false);
                       }}
                       style={[
@@ -1320,6 +1690,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
     paddingBottom: spacing.md,
@@ -1332,9 +1703,109 @@ const styles = StyleSheet.create({
     ...typography.caption,
     marginTop: 2,
   },
+  floatingAlertHost: {
+    position: 'absolute',
+    top: 76,
+    left: spacing.md,
+    right: spacing.md,
+    zIndex: 40,
+  },
+  floatingAlertCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm + 2,
+    borderRadius: radii.lg,
+    borderWidth: 1.5,
+    padding: spacing.md,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 12,
+  },
+  floatingAlertError: {
+    backgroundColor: '#24121C',
+    borderColor: colors.coral,
+  },
+  floatingAlertSuccess: {
+    backgroundColor: '#102420',
+    borderColor: colors.mint,
+  },
+  floatingAlertIconWrap: {
+    marginTop: 1,
+  },
+  floatingAlertBody: {
+    flex: 1,
+    gap: 3,
+  },
+  floatingAlertTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  floatingAlertLine: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.textPrimary,
+  },
+  floatingAlertMore: {
+    fontSize: 11.5,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  floatingAlertClose: {
+    padding: 4,
+    borderRadius: radii.sm,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+  },
   scrollContent: {
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.xxxl + 16,
+  },
+  unsavedBarHost: {
+    position: 'absolute',
+    bottom: spacing.md,
+    left: spacing.md,
+    right: spacing.md,
+    zIndex: 30,
+  },
+  unsavedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: '#1B162C',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.sakuraBorder,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  unsavedBarLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  unsavedPulseDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.amber,
+  },
+  unsavedBarText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  unsavedBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   groupHeader: {
     flexDirection: 'row',
@@ -1364,11 +1835,46 @@ const styles = StyleSheet.create({
   colHalf: {
     flex: 1,
   },
+  standaloneLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  standaloneLabelLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   fieldLabelStandalone: {
     fontSize: 12.5,
     fontWeight: '600',
     color: colors.textSecondary,
     marginBottom: 6,
+  },
+  modifiedDotInline: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.amber,
+    marginBottom: 6,
+  },
+  revertChipInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: radii.pill,
+    backgroundColor: colors.amberSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.35)',
+    marginBottom: 4,
+  },
+  revertChipInlineText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.amber,
   },
   helperIntro: {
     ...typography.caption,
@@ -1528,6 +2034,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 12,
     marginBottom: spacing.md,
+  },
+  selectorButtonModified: {
+    borderColor: 'rgba(251, 191, 36, 0.45)',
   },
   selectorValue: {
     fontSize: 14.5,
