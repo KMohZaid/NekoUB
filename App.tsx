@@ -1,37 +1,34 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useMemo } from 'react';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { createAuthClient, createMobileEngine, importSessionString } from './src/engine';
+import { createNativeBridge } from './src/native';
+import { getAllPublicPlugins } from './src/plugins';
+import { AppNavigator, EngineProvider, colors } from './src/ui';
 
 /**
- * Bootstrap placeholder root component.
- * Replaced by Worker 5 (rn-ui-branding) with full Twilight Neko navigation & screens.
+ * NekoUB Android root entry point ("Twilight Neko" Edition).
+ *
+ * Wires the portable MTProto/plugin engine, Android native bridge,
+ * and all 24 public plugins into the reactive mobile UI.
  */
 export default function App(): React.JSX.Element {
+  const engine = useMemo(() => {
+    const nativeBridge = createNativeBridge();
+    const plugins = getAllPublicPlugins();
+    return createMobileEngine(nativeBridge, plugins);
+  }, []);
+
   return (
-    <View style={styles.container}>
-      <StatusBar style="light" />
-      <Text style={styles.title}>NekoUB</Text>
-      <Text style={styles.subtitle}>Nya~ Initializing userbot engine...</Text>
-    </View>
+    <SafeAreaProvider>
+      <StatusBar style="light" backgroundColor={colors.canvas} />
+      <EngineProvider
+        engine={engine}
+        createAuthClient={createAuthClient}
+        importSessionString={importSessionString}
+      >
+        <AppNavigator />
+      </EngineProvider>
+    </SafeAreaProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0E0C16',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  title: {
-    color: '#F472B6',
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  subtitle: {
-    color: '#C4B5FD',
-    fontSize: 15,
-  },
-});
