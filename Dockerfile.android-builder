@@ -1,0 +1,103 @@
+# syntax=docker/dockerfile:1
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk-arm64
+ENV ANDROID_HOME=/opt/android-sdk
+ENV ANDROID_SDK_ROOT=/opt/android-sdk
+ENV PATH="${JAVA_HOME}/bin:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:/opt/android-sdk-arm64/build-tools:${PATH}"
+
+# 1. Native ARM64 JDK 21, CMake, Ninja, Node 22 LTS + userspace qemu-x86_64 & amd64 cross-libs for hermesc ONLY
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git unzip xz-utils python3 make \
+      openjdk-21-jdk cmake ninja-build \
+      libncurses6 zlib1g libxml2 \
+      qemu-user libc6-amd64-cross libstdc++6-amd64-cross libgcc-s1-amd64-cross \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
+# 2. Android SDK cmdline-tools 19.0 (pure JVM sdkmanager — runs natively on arm64; 24.0 switched to x86_64 native 'android' CLI)
+ARG CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip"
+RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" \
+    && curl -fsSL "${CMDLINE_TOOLS_URL}" -o /tmp/cmdline-tools.zip \
+    && unzip -q /tmp/cmdline-tools.zip -d "${ANDROID_HOME}/cmdline-tools" \
+    && mv "${ANDROID_HOME}/cmdline-tools/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest" \
+    && rm -f /tmp/cmdline-tools.zip
+
+# 3. Install Android Platform & Build-Tools for Expo SDK 54 / RN 0.81.5
+ARG COMPILE_SDK="36"
+ARG BUILD_TOOLS="36.0.0"
+RUN yes | sdkmanager --licenses >/dev/null || true \
+    && sdkmanager "platform-tools" "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}"
+
+# 4. Native static ARM64 aapt2 / zipalign / aidl / dexdump / split-select / adb (lzhiyong/android-sdk-tools 37.0.0)
+ARG ARM64_SDK_TOOLS_URL="https://github.com/lzhiyong/android-sdk-tools/releases/download/37.0.0/android-sdk-tools-static-aarch64.zip"
+RUN mkdir -p /opt/android-sdk-arm64 \
+    && curl -fsSL "${ARM64_SDK_TOOLS_URL}" -o /tmp/arm64-tools.zip \
+    && unzip -q /tmp/arm64-tools.zip -d /opt/android-sdk-arm64 \
+    && rm -f /tmp/arm64-tools.zip \
+    && for bin in aapt aapt2 aidl dexdump split-select zipalign; do \
+         cp -f "/opt/android-sdk-arm64/build-tools/${bin}" "${ANDROID_HOME}/build-tools/${BUILD_TOOLS}/${bin}"; \
+       done \
+    && cp -f /opt/android-sdk-arm64/platform-tools/adb "${ANDROID_HOME}/platform-tools/adb" \
+    && /opt/android-sdk-arm64/build-tools/aapt2 version
+
+# 5. Native ARM64 Android NDK r27d (27.3.13750724) with both linux-arm64 and linux-x86_64 symlink
+ARG NDK_VER="27.3.13750724"
+ARG NDK_URL="https://github.com/HomuHomu833/android-ndk-custom/releases/download/r27/android-ndk-r27d-aarch64-linux-gnu.tar.xz"
+RUN mkdir -p "${ANDROID_HOME}/ndk/${NDK_VER}" \
+    && curl -fsSL "${NDK_URL}" | tar -xJ --strip-components=1 -C "${ANDROID_HOME}/ndk/${NDK_VER}" \
+    && cat "${ANDROID_HOME}/ndk/${NDK_VER}/source.properties" \
+    && "${ANDROID_HOME}/ndk/${NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
+
+# 6. Symlink native ARM64 cmake + ninja into SDK cmake dir (also supports cmake.dir=/usr in local.properties)
+RUN mkdir -p "${ANDROID_HOME}/cmake/3.22.1/bin" \
+    && ln -sf /usr/bin/cmake "${ANDROID_HOME}/cmake/3.22.1/bin/cmake" \
+    && ln -sf /usr/bin/ninja "${ANDROID_HOME}/cmake/3.22.1/bin/ninja" \
+    && ln -sf /usr/bin/ctest "${ANDROID_HOME}/cmake/3.22.1/bin/ctest" \
+    && ln -sf /usr/bin/cpack "${ANDROID_HOME}/cmake/3.22.1/bin/cpack"
+
+# 7. Unprivileged userspace qemu-x86_64 wrapper for hermesc (supports both hermes-compiler & RN bundled sdks/hermesc)
+RUN cat <<'EOF' > /usr/local/bin/hermesc-wrapper
+#!/usr/bin/env bash
+set -euo pipefail
+REAL_HERMESC="$(node -e '
+const fs = require("fs"), path = require("path");
+const searchPaths = [
+  process.cwd(),
+  path.resolve(process.cwd(), ".."),
+  "/workspace",
+];
+if (process.env.REACT_NATIVE_DIR) {
+  searchPaths.unshift(process.env.REACT_NATIVE_DIR);
+}
+const candidates = [];
+for (const base of searchPaths) {
+  try {
+    const rnPkg = require.resolve("react-native/package.json", { paths: [base] });
+    const rnDir = path.dirname(rnPkg);
+    try {
+      const hcPkg = require.resolve("hermes-compiler/package.json", { paths: [rnDir, base] });
+      candidates.push(path.join(path.dirname(hcPkg), "hermesc", "linux64-bin", "hermesc"));
+    } catch {}
+    candidates.push(path.join(rnDir, "sdks", "hermesc", "linux64-bin", "hermesc"));
+  } catch {}
+  try {
+    const hcPkg = require.resolve("hermes-compiler/package.json", { paths: [base] });
+    candidates.push(path.join(path.dirname(hcPkg), "hermesc", "linux64-bin", "hermesc"));
+  } catch {}
+}
+const found = candidates.find(p => fs.existsSync(p));
+if (!found) {
+  console.error("hermesc-wrapper: could not locate linux64-bin/hermesc. Checked:", candidates);
+  process.exit(1);
+}
+console.log(found);
+')"
+exec qemu-x86_64 -L /usr/x86_64-linux-gnu "${REAL_HERMESC}" "$@"
+EOF
+RUN chmod +x /usr/local/bin/hermesc-wrapper \
+    && chmod -R a+rX "${ANDROID_HOME}" /opt/android-sdk-arm64
+
+WORKDIR /workspace

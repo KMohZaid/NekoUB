@@ -1,0 +1,286 @@
+const fs = require('fs');
+const path = require('path');
+const {
+  withAndroidManifest,
+  withAppBuildGradle,
+  withDangerousMod,
+  withGradleProperties,
+  withMainApplication,
+} = require('@expo/config-plugins');
+
+const NDK_VERSION = '27.3.13750724';
+const FFMPEG_KIT_DEP = 'dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9';
+const EXIF_DEP = 'androidx.exifinterface:exifinterface:1.3.7';
+
+const REQUIRED_PERMISSIONS = [
+  'android.permission.INTERNET',
+  'android.permission.ACCESS_NETWORK_STATE',
+  'android.permission.POST_NOTIFICATIONS',
+  'android.permission.FOREGROUND_SERVICE',
+  'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
+  'android.permission.WAKE_LOCK',
+  'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+  'android.permission.RECEIVE_BOOT_COMPLETED',
+];
+
+function setGradleProperty(props, key, value) {
+  const existing = props.find((p) => p.type === 'property' && p.key === key);
+  if (existing) {
+    existing.value = value;
+  } else {
+    props.push({ type: 'property', key, value });
+  }
+}
+
+function withNekoNativeFiles(config) {
+  return withDangerousMod(config, [
+    'android',
+    async (modConfig) => {
+      const { projectRoot, platformProjectRoot } = modConfig.modRequest;
+      const srcKotlinDir = path.join(
+        projectRoot,
+        'native-android',
+        'kotlin',
+        'com',
+        'nekoub',
+        'app',
+        'nativebridge',
+      );
+      const dstKotlinDir = path.join(
+        platformProjectRoot,
+        'app',
+        'src',
+        'main',
+        'java',
+        'com',
+        'nekoub',
+        'app',
+        'nativebridge',
+      );
+
+      if (fs.existsSync(srcKotlinDir)) {
+        fs.mkdirSync(dstKotlinDir, { recursive: true });
+        for (const entry of fs.readdirSync(srcKotlinDir)) {
+          if (entry.endsWith('.kt')) {
+            fs.copyFileSync(path.join(srcKotlinDir, entry), path.join(dstKotlinDir, entry));
+          }
+        }
+      }
+
+      // Copy custom monochrome notification icon if generated under assets/
+      const notifIconSrc = path.join(projectRoot, 'assets', 'notification-icon.png');
+      if (fs.existsSync(notifIconSrc)) {
+        const drawableDir = path.join(platformProjectRoot, 'app', 'src', 'main', 'res', 'drawable');
+        fs.mkdirSync(drawableDir, { recursive: true });
+        fs.copyFileSync(notifIconSrc, path.join(drawableDir, 'ic_stat_nekoub.png'));
+      }
+
+      return modConfig;
+    },
+  ]);
+}
+
+function withNekoMainApplication(config) {
+  return withMainApplication(config, (modConfig) => {
+    let contents = modConfig.modResults.contents;
+    const importLine = 'import com.nekoub.app.nativebridge.NekoNativePackage';
+
+    if (!contents.includes(importLine)) {
+      if (contents.includes('import expo.modules.ReactNativeHostWrapper')) {
+        contents = contents.replace(
+          'import expo.modules.ReactNativeHostWrapper',
+          `import expo.modules.ReactNativeHostWrapper\n${importLine}`,
+        );
+      } else {
+        contents = contents.replace(/(package [^\n]+\n)/, `$1\n${importLine}\n`);
+      }
+    }
+
+    if (!contents.includes('add(NekoNativePackage())')) {
+      contents = contents.replace(
+        /PackageList\(this\)\.packages\.apply\s*\{/,
+        'PackageList(this).packages.apply {\n              add(NekoNativePackage())',
+      );
+    }
+
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+}
+
+function withNekoGradleProperties(config) {
+  return withGradleProperties(config, (modConfig) => {
+    const props = modConfig.modResults;
+    setGradleProperty(props, 'org.gradle.jvmargs', '-Xmx2560m -XX:MaxMetaspaceSize=512m');
+    setGradleProperty(props, 'org.gradle.workers.max', '3');
+    setGradleProperty(props, 'reactNativeArchitectures', 'arm64-v8a');
+    setGradleProperty(props, 'android.ndkVersion', NDK_VERSION);
+
+    const existingPickFirsts = props.find(
+      (p) => p.type === 'property' && p.key === 'android.packagingOptions.pickFirsts',
+    );
+    if (existingPickFirsts) {
+      const items = existingPickFirsts.value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!items.includes('**/libc++_shared.so')) {
+        items.push('**/libc++_shared.so');
+      }
+      existingPickFirsts.value = items.join(',');
+    } else {
+      props.push({
+        type: 'property',
+        key: 'android.packagingOptions.pickFirsts',
+        value: '**/libc++_shared.so',
+      });
+    }
+
+    return modConfig;
+  });
+}
+
+function withNekoAppBuildGradle(config) {
+  return withAppBuildGradle(config, (modConfig) => {
+    let contents = modConfig.modResults.contents;
+
+    // 1. Support HERMESC_COMMAND env override (needed on aarch64 Linux hosts)
+    if (!contents.includes('HERMESC_COMMAND')) {
+      contents = contents.replace(
+        /^(\s*hermesCommand\s*=\s*)(.+)$/m,
+        '$1(System.getenv("HERMESC_COMMAND") ?: ($2))',
+      );
+    }
+
+    // 2. Pin NDK version to match our ARM64 builder image (r27d = 27.3.13750724)
+    if (!contents.includes(NDK_VERSION)) {
+      contents = contents.replace(
+        /ndkVersion\s+rootProject\.ext\.ndkVersion/,
+        `ndkVersion = findProperty('android.ndkVersion') ?: "${NDK_VERSION}"`,
+      );
+    }
+
+    // 3. Ensure libc++_shared.so pickFirst inside packagingOptions.jniLibs
+    if (!contents.includes("pickFirsts += ['**/libc++_shared.so']")) {
+      contents = contents.replace(
+        /(useLegacyPackaging\s+enableLegacyPackaging\.toBoolean\(\))/,
+        "$1\n            pickFirsts += ['**/libc++_shared.so']",
+      );
+    }
+
+    // 4. Add env-driven release signingConfig (falls back to debug keystore when env unset)
+    if (!contents.includes('NEKOUB_KEYSTORE_PATH')) {
+      const releaseSigningBlock = `        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+        release {
+            def ksPath = System.getenv("NEKOUB_KEYSTORE_PATH")
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv("NEKOUB_KEYSTORE_PASS") ?: ""
+                keyAlias System.getenv("NEKOUB_KEY_ALIAS") ?: "nekoub"
+                keyPassword System.getenv("NEKOUB_KEY_PASS") ?: (System.getenv("NEKOUB_KEYSTORE_PASS") ?: "")
+            }
+        }`;
+      contents = contents.replace(
+        /        debug \{\s*storeFile file\('debug\.keystore'\)\s*storePassword 'android'\s*keyAlias 'androiddebugkey'\s*keyPassword 'android'\s*\}/,
+        releaseSigningBlock,
+      );
+
+      contents = contents.replace(
+        /(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
+        '$1signingConfig (System.getenv("NEKOUB_KEYSTORE_PATH") ? signingConfigs.release : signingConfigs.debug)',
+      );
+    }
+
+    // 5. Add dev.ffmpegkit-maintained & androidx.exifinterface dependencies
+    if (!contents.includes(FFMPEG_KIT_DEP)) {
+      contents = contents.replace(
+        'implementation("com.facebook.react:react-android")',
+        `implementation("com.facebook.react:react-android")\n    implementation("${FFMPEG_KIT_DEP}")\n    implementation("${EXIF_DEP}")`,
+      );
+    }
+
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+}
+
+function withNekoManifest(config) {
+  return withAndroidManifest(config, (modConfig) => {
+    const manifest = modConfig.modResults.manifest;
+
+    // Ensure required permissions
+    manifest['uses-permission'] = manifest['uses-permission'] || [];
+    const existingPerms = new Set(
+      manifest['uses-permission'].map((p) => p.$ && p.$['android:name']).filter(Boolean),
+    );
+    for (const perm of REQUIRED_PERMISSIONS) {
+      if (!existingPerms.has(perm)) {
+        manifest['uses-permission'].push({ $: { 'android:name': perm } });
+      }
+    }
+
+    const app = manifest.application && manifest.application[0];
+    if (!app) return modConfig;
+
+    // Register NekoForegroundService (specialUse + required Android 14/15/16 subtype property)
+    app.service = app.service || [];
+    const serviceName = '.nativebridge.NekoForegroundService';
+    app.service = app.service.filter((s) => !(s.$ && s.$['android:name'] === serviceName));
+    app.service.push({
+      $: {
+        'android:name': serviceName,
+        'android:enabled': 'true',
+        'android:exported': 'false',
+        'android:stopWithTask': 'false',
+        'android:foregroundServiceType': 'specialUse',
+      },
+      property: [
+        {
+          $: {
+            'android:name': 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE',
+            'android:value': 'Persistent Telegram MTProto userbot background service',
+          },
+        },
+      ],
+    });
+
+    // Register NekoBootReceiver for optional boot auto-start
+    app.receiver = app.receiver || [];
+    const receiverName = '.nativebridge.NekoBootReceiver';
+    app.receiver = app.receiver.filter((r) => !(r.$ && r.$['android:name'] === receiverName));
+    app.receiver.push({
+      $: {
+        'android:name': receiverName,
+        'android:enabled': 'true',
+        'android:exported': 'true',
+        'android:directBootAware': 'false',
+      },
+      'intent-filter': [
+        {
+          action: [
+            { $: { 'android:name': 'android.intent.action.BOOT_COMPLETED' } },
+            { $: { 'android:name': 'android.intent.action.MY_PACKAGE_REPLACED' } },
+          ],
+        },
+      ],
+    });
+
+    return modConfig;
+  });
+}
+
+function withNekoAndroid(config) {
+  config = withNekoNativeFiles(config);
+  config = withNekoMainApplication(config);
+  config = withNekoGradleProperties(config);
+  config = withNekoAppBuildGradle(config);
+  config = withNekoManifest(config);
+  return config;
+}
+
+module.exports = withNekoAndroid;
