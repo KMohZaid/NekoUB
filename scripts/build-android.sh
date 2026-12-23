@@ -71,7 +71,7 @@ docker run --rm \
       npm ci
     fi
     if [ \"${SKIP_PREBUILD}\" != \"1\" ]; then
-      npx expo prebuild --platform android --no-install
+      npx expo prebuild --platform android --clean --no-install
     fi
     printf 'sdk.dir=/opt/android-sdk\ncmake.dir=/usr\n' > android/local.properties
     cd android

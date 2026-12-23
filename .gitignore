@@ -11,13 +11,8 @@ yarn-debug.log*
 yarn-error.log*
 .DS_Store
 
-# Android / Gradle build outputs & signing secrets (keep android/ source tracked!)
-android/.gradle/
-android/.cxx/
-android/build/
-android/app/build/
-android/app/.cxx/
-android/local.properties
+# Generated Android native project (Continuous Native Generation via expo-plugins/withNekoAndroid.js + native-android/)
+/android/
 *.keystore
 *.jks
 *.apk

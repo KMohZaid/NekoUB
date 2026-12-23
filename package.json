@@ -9,7 +9,8 @@
     "prebuild:android": "expo prebuild --platform android",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "ios": "expo run:ios"
   },
   "dependencies": {
     "@mtcute/core": "^0.32.9",

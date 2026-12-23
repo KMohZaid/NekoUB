@@ -211,9 +211,17 @@ export function EngineProvider({
         setSnapshot(engine.getSnapshot());
         setLogs(engine.getRecentLogs(MAX_UI_LOGS));
         void syncAutoStartOnBootPreference(loaded.autoStartOnBoot).catch(() => {});
+        const fgRunning = await engine.native.foregroundService.isRunning().catch(() => false);
         await refreshStats();
         if (mounted) {
           setReady(true);
+          if (
+            loaded.sessionString.trim() &&
+            engine.state === 'stopped' &&
+            (fgRunning || loaded.autoStartOnBoot)
+          ) {
+            void engine.start(fgRunning ? 'device rebooted' : 'started').catch(() => {});
+          }
         }
       } catch (err) {
         if (mounted) {

@@ -6,6 +6,7 @@ const {
   withDangerousMod,
   withGradleProperties,
   withMainApplication,
+  withProjectBuildGradle,
 } = require('@expo/config-plugins');
 
 const NDK_VERSION = '27.3.13750724';
@@ -140,6 +141,29 @@ function withNekoGradleProperties(config) {
   });
 }
 
+function withNekoProjectBuildGradle(config) {
+  return withProjectBuildGradle(config, (modConfig) => {
+    let contents = modConfig.modResults.contents;
+    if (!contents.includes("findProperty('android.ndkVersion')")) {
+      const ndkExtBlock = `ext {\n  ndkVersion = findProperty('android.ndkVersion') ?: '${NDK_VERSION}'\n}\n\n`;
+      if (contents.includes('apply plugin: "expo-root-project"')) {
+        contents = contents.replace(
+          'apply plugin: "expo-root-project"',
+          `${ndkExtBlock}apply plugin: "expo-root-project"`,
+        );
+      } else {
+        contents = `${ndkExtBlock}${contents}`;
+      }
+    }
+    if (!contents.includes('subproject.plugins.withId("com.android.library")')) {
+      const subprojectsBlock = `\nsubprojects { subproject ->\n  subproject.plugins.withId("com.android.library") {\n    subproject.android {\n      buildToolsVersion rootProject.ext.buildToolsVersion\n      ndkVersion rootProject.ext.ndkVersion\n    }\n  }\n}\n`;
+      contents = `${contents.trimEnd()}\n${subprojectsBlock}`;
+    }
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+}
+
 function withNekoAppBuildGradle(config) {
   return withAppBuildGradle(config, (modConfig) => {
     let contents = modConfig.modResults.contents;
@@ -190,8 +214,15 @@ function withNekoAppBuildGradle(config) {
         releaseSigningBlock,
       );
 
+      const releaseBuildTypeRegex =
+        /(buildTypes\s*\{[\s\S]*?\brelease\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/;
+      if (!releaseBuildTypeRegex.test(contents)) {
+        throw new Error(
+          '[withNekoAndroid] Could not find buildTypes.release signingConfig in android/app/build.gradle',
+        );
+      }
       contents = contents.replace(
-        /(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
+        releaseBuildTypeRegex,
         '$1signingConfig (System.getenv("NEKOUB_KEYSTORE_PATH") ? signingConfigs.release : signingConfigs.debug)',
       );
     }
@@ -278,6 +309,7 @@ function withNekoAndroid(config) {
   config = withNekoNativeFiles(config);
   config = withNekoMainApplication(config);
   config = withNekoGradleProperties(config);
+  config = withNekoProjectBuildGradle(config);
   config = withNekoAppBuildGradle(config);
   config = withNekoManifest(config);
   return config;
