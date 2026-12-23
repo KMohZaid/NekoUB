@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -42,6 +43,7 @@ import {
   Sliders,
   Sticker,
   Trash2,
+  Upload,
   UserCircle,
   X,
 } from 'lucide-react-native';
@@ -53,7 +55,9 @@ import {
   WHISPER_MODELS,
   computeDirtySettingsKeys,
   computeStickerPreview,
+  exportSettingsToJson,
   getPresetOption,
+  parseImportedSettingsJson,
   validateSettingsDraft,
   type SettingsFieldKey,
   type SettingsSectionId,
@@ -166,9 +170,14 @@ export function SettingsScreen(): React.JSX.Element {
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [voiceSearch, setVoiceSearch] = useState('');
 
-  // Account Session reveal/copy
+  // Account Session reveal/copy & Settings JSON Backup
   const [sessionRevealed, setSessionRevealed] = useState(false);
   const [sessionCopied, setSessionCopied] = useState(false);
+  const [settingsCopied, setSettingsCopied] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importJsonText, setImportJsonText] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -579,7 +588,67 @@ export function SettingsScreen(): React.JSX.Element {
     TTS_VOICES.find((v) => v.id === draft.ttsDefaultVoice) ?? TTS_VOICES[0];
 
   const activePreset = getPresetOption(config.presetId);
-  const appVersion = Constants.expoConfig?.version ?? '2.0.6';
+  const appVersion = Constants.expoConfig?.version ?? '2.0.7';
+
+  const handleExportSettings = async () => {
+    const json = exportSettingsToJson(config);
+    await Clipboard.setStringAsync(json);
+    haptic.success();
+    setSettingsCopied(true);
+    setTimeout(() => setSettingsCopied(false), 2000);
+    showFloatingAlert(
+      {
+        tone: 'success',
+        title: 'Settings copied to clipboard',
+        messages: ['Exported as JSON (your Telegram session string is excluded).'],
+      },
+      2600,
+    );
+  };
+
+  const handlePasteImportClipboard = async () => {
+    const clip = await Clipboard.getStringAsync();
+    if (clip) {
+      haptic.selection();
+      setImportJsonText(clip);
+      setImportError(null);
+    }
+  };
+
+  const handleConfirmImportSettings = async () => {
+    const parsed = parseImportedSettingsJson(importJsonText);
+    if (!parsed.ok) {
+      haptic.error();
+      setImportError(parsed.error);
+      return;
+    }
+    setImporting(true);
+    setImportError(null);
+    try {
+      const saved = await updateConfig(parsed.patch);
+      setDraft(saved);
+      setMaxSpamText(String(saved.maxSpamCount));
+      setSpamDelayText(String(saved.spamDelay));
+      setDebugChatText(saved.debugChatId ? String(saved.debugChatId) : '');
+      setFieldErrors({});
+      setImportModalOpen(false);
+      setImportJsonText('');
+      haptic.success();
+      showFloatingAlert(
+        {
+          tone: 'success',
+          title: 'Settings imported',
+          messages: [`Restored ${parsed.fieldCount} setting(s). Your active Telegram session was kept intact.`],
+        },
+        2800,
+      );
+    } catch (err) {
+      haptic.error();
+      setImportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const handleCopySession = async () => {
     if (!config.sessionString) return;
@@ -1640,6 +1709,43 @@ export function SettingsScreen(): React.JSX.Element {
 
             <Divider />
 
+            {/* Settings Backup (Export / Import JSON — excludes sessionString) */}
+            <Text style={styles.fieldLabelStandalone}>Settings Backup (JSON)</Text>
+            <Text style={[typography.caption, { marginBottom: spacing.sm }]}>
+              Copy all bot, plugin, sticker, AI & integration settings to clipboard as JSON. Never includes your Telegram session string.
+            </Text>
+            <View style={styles.sessionBtns}>
+              <Button
+                label={settingsCopied ? 'Copied JSON!' : 'Export Settings'}
+                variant="secondary"
+                compact
+                icon={
+                  settingsCopied ? (
+                    <Check size={13} color={colors.mint} />
+                  ) : (
+                    <Download size={13} color={colors.lavender} />
+                  )
+                }
+                onPress={handleExportSettings}
+                style={{ flex: 1 }}
+              />
+              <Button
+                label="Import Settings"
+                variant="outline"
+                compact
+                icon={<Upload size={13} color={colors.textSecondary} />}
+                onPress={() => {
+                  haptic.light();
+                  setImportError(null);
+                  setImportJsonText('');
+                  setImportModalOpen(true);
+                }}
+                style={{ flex: 1 }}
+              />
+            </View>
+
+            <Divider />
+
             {/* Session String Export */}
             <Text style={styles.fieldLabelStandalone}>Export Session String</Text>
             <View style={styles.sessionBox}>
@@ -1819,6 +1925,47 @@ export function SettingsScreen(): React.JSX.Element {
           mono
           autoCapitalize="none"
           autoCorrect={false}
+        />
+      </ModalSheet>
+
+      {/* Import Settings JSON Modal */}
+      <ModalSheet
+        visible={importModalOpen}
+        title="Import Settings (JSON)"
+        subtitle="Restores exported settings without touching your Telegram session"
+        onClose={() => setImportModalOpen(false)}
+        footer={
+          <Button
+            label="Import & Apply Settings"
+            loading={importing}
+            onPress={handleConfirmImportSettings}
+            fullWidth
+          />
+        }
+      >
+        <View style={{ marginBottom: spacing.sm }}>
+          <Button
+            label="Paste from Clipboard"
+            variant="secondary"
+            compact
+            icon={<Copy size={13} color={colors.lavender} />}
+            onPress={handlePasteImportClipboard}
+          />
+        </View>
+        <FieldInput
+          label="Exported Settings JSON"
+          value={importJsonText}
+          onChangeText={(v) => {
+            setImportJsonText(v);
+            if (importError) setImportError(null);
+          }}
+          placeholder='{"format": "nekoub-settings-v1", "settings": { ... }}'
+          error={importError}
+          multiline
+          mono
+          autoCapitalize="none"
+          autoCorrect={false}
+          containerStyle={{ marginBottom: 0 }}
         />
       </ModalSheet>
 

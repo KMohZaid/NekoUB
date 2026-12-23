@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_NEKO_CONFIG, type NekoConfig } from '../../src/engine/types';
 import {
   computeDirtySettingsKeys,
+  exportSettingsToJson,
+  parseImportedSettingsJson,
+  SETTINGS_BACKUP_FORMAT,
   validateSettingsDraft,
 } from '../../src/ui/constants/presets';
 
@@ -122,5 +125,59 @@ describe('Settings validation & dirty tracking', () => {
       debugChatText: '',
     });
     expect(clean.size).toBe(0);
+  });
+
+  it('exports settings JSON without sessionString/auth fields and re-imports cleanly', () => {
+    const cfg = makeConfig({
+      sessionString: 'SUPER_SECRET_SESSION_STRING',
+      apiId: 99999,
+      apiHash: 'SUPER_SECRET_API_HASH',
+      cmdPrefix: '.!',
+      stickersetBase: '@zaidu',
+      botToken: '123456:BOT_TOKEN',
+      enabledPlugins: { demo: false, spam: false },
+      groqApiKeys: ['gsk_1', 'gsk_2'],
+      aiProviders: [
+        {
+          id: 'p1',
+          name: 'OpenRouter',
+          url: 'https://openrouter.ai/api/v1',
+          apiKey: 'sk-test',
+          model: 'google/gemini-2.5-flash',
+        },
+      ],
+    });
+
+    const json = exportSettingsToJson(cfg);
+    expect(json).not.toContain('SUPER_SECRET_SESSION_STRING');
+    expect(json).not.toContain('SUPER_SECRET_API_HASH');
+    expect(json).not.toContain('"sessionString"');
+    expect(json).not.toContain('"accountProfile"');
+    expect(json).not.toContain('"apiHash"');
+
+    const raw = JSON.parse(json);
+    expect(raw.format).toBe(SETTINGS_BACKUP_FORMAT);
+    expect(raw.settings.cmdPrefix).toBe('.!');
+    expect(raw.settings.stickersetBase).toBe('@zaidu');
+
+    // Even if someone injects sessionString into the JSON, import must ignore it
+    raw.settings.sessionString = 'INJECTED_SESSION';
+    raw.settings.apiHash = 'INJECTED_HASH';
+    const imported = parseImportedSettingsJson(JSON.stringify(raw));
+    expect(imported.ok).toBe(true);
+    if (imported.ok) {
+      expect(imported.patch.cmdPrefix).toBe('.!');
+      expect(imported.patch.stickersetBase).toBe('@zaidu');
+      expect(imported.patch.botToken).toBe('123456:BOT_TOKEN');
+      expect(imported.patch.enabledPlugins).toEqual({ demo: false, spam: false });
+      expect(imported.patch.groqApiKeys).toEqual(['gsk_1', 'gsk_2']);
+      expect(imported.patch.aiProviders).toHaveLength(1);
+      expect('sessionString' in imported.patch).toBe(false);
+      expect('apiHash' in imported.patch).toBe(false);
+      expect('accountProfile' in imported.patch).toBe(false);
+    }
+
+    expect(parseImportedSettingsJson('{bad json').ok).toBe(false);
+    expect(parseImportedSettingsJson('{}').ok).toBe(false);
   });
 });

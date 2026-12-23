@@ -659,3 +659,216 @@ export function computeDirtySettingsKeys(
 
   return dirty;
 }
+
+// ---------------------------------------------------------------------------
+// Settings JSON Export & Import (Strictly excludes sessionString & auth state)
+// ---------------------------------------------------------------------------
+
+export const SETTINGS_BACKUP_FORMAT = 'nekoub-settings-v1' as const;
+
+const EXPORTABLE_STRING_KEYS = [
+  'botToken',
+  'cmdPrefix',
+  'delegatedPrefix',
+  'clientName',
+  'aiSystemPrompt',
+  'browserApiUrl',
+  'browserApiKey',
+  'browserApiKeyHeader',
+  'stickersetBase',
+  'stickersetNameFormat',
+  'stickersetTitleFormat',
+  'themedStickersetShortname',
+  'themedStickersetDisplayName',
+  'ttsDefaultVoice',
+  'ttsEdgeVoice',
+  'kokoroBaseUrl',
+  'translateApiUrl',
+  'translateTarget',
+  'groqApiUrl',
+  'transcribeModel',
+  'sangmataBot',
+  'todoistApiToken',
+] as const;
+
+const EXPORTABLE_BOOLEAN_KEYS = [
+  'autoStartOnBoot',
+  'aggressiveKeepAlive',
+  'allowShellExec',
+] as const;
+
+const VALID_PARSE_MODES = new Set<string>(PARSE_MODES);
+const VALID_LOG_LEVELS = new Set<string>(LOG_LEVELS);
+
+/**
+ * Serialize user settings to formatted JSON for clipboard backup/migration.
+ * Strictly omits `sessionString`, `accountProfile`, `apiId`, `apiHash`, `presetId`, and `customApi`.
+ */
+export function exportSettingsToJson(config: NekoConfig): string {
+  const settings: Record<string, unknown> = {};
+
+  for (const key of EXPORTABLE_STRING_KEYS) {
+    settings[key] = config[key];
+  }
+  for (const key of EXPORTABLE_BOOLEAN_KEYS) {
+    settings[key] = config[key];
+  }
+
+  settings.parseMode = config.parseMode;
+  settings.enabledPlugins = { ...config.enabledPlugins };
+  settings.aiProviders = config.aiProviders.map((p) => ({
+    id: p.id,
+    name: p.name,
+    url: p.url,
+    apiKey: p.apiKey,
+    model: p.model,
+  }));
+  settings.groqApiKeys = [...config.groqApiKeys];
+  settings.maxSpamCount = config.maxSpamCount;
+  settings.spamDelay = config.spamDelay;
+  settings.debugChatId = config.debugChatId;
+  settings.debugLogLevel = config.debugLogLevel;
+
+  return JSON.stringify(
+    {
+      format: SETTINGS_BACKUP_FORMAT,
+      exportedAt: new Date().toISOString(),
+      settings,
+    },
+    null,
+    2,
+  );
+}
+
+export type SettingsImportResult =
+  | { ok: true; patch: Partial<NekoConfig>; fieldCount: number }
+  | { ok: false; error: string };
+
+/**
+ * Parse and validate an exported NekoUB settings JSON payload.
+ * Never imports `sessionString`, `accountProfile`, or API credentials.
+ */
+export function parseImportedSettingsJson(rawJson: string): SettingsImportResult {
+  const trimmed = rawJson.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Paste a NekoUB settings JSON backup first.' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { ok: false, error: 'Invalid JSON syntax. Make sure you copied the full JSON.' };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Expected a JSON object.' };
+  }
+
+  const root = parsed as Record<string, unknown>;
+  const source =
+    root.settings && typeof root.settings === 'object' && !Array.isArray(root.settings)
+      ? (root.settings as Record<string, unknown>)
+      : root;
+
+  const patch: Partial<NekoConfig> = {};
+  let fieldCount = 0;
+
+  for (const key of EXPORTABLE_STRING_KEYS) {
+    if (typeof source[key] === 'string') {
+      (patch as Record<string, unknown>)[key] = source[key];
+      fieldCount += 1;
+    }
+  }
+
+  for (const key of EXPORTABLE_BOOLEAN_KEYS) {
+    if (typeof source[key] === 'boolean') {
+      (patch as Record<string, unknown>)[key] = source[key];
+      fieldCount += 1;
+    }
+  }
+
+  if (typeof source.parseMode === 'string' && VALID_PARSE_MODES.has(source.parseMode)) {
+    patch.parseMode = source.parseMode as NekoConfig['parseMode'];
+    fieldCount += 1;
+  }
+
+  if (typeof source.debugLogLevel === 'string' && VALID_LOG_LEVELS.has(source.debugLogLevel)) {
+    patch.debugLogLevel = source.debugLogLevel as NekoConfig['debugLogLevel'];
+    fieldCount += 1;
+  }
+
+  if (
+    typeof source.maxSpamCount === 'number' &&
+    Number.isInteger(source.maxSpamCount) &&
+    source.maxSpamCount >= 1 &&
+    source.maxSpamCount <= 10_000
+  ) {
+    patch.maxSpamCount = source.maxSpamCount;
+    fieldCount += 1;
+  }
+
+  if (
+    typeof source.spamDelay === 'number' &&
+    Number.isFinite(source.spamDelay) &&
+    source.spamDelay >= 0 &&
+    source.spamDelay <= 60
+  ) {
+    patch.spamDelay = source.spamDelay;
+    fieldCount += 1;
+  }
+
+  if (typeof source.debugChatId === 'number' && Number.isInteger(source.debugChatId)) {
+    patch.debugChatId = source.debugChatId;
+    fieldCount += 1;
+  }
+
+  if (
+    source.enabledPlugins &&
+    typeof source.enabledPlugins === 'object' &&
+    !Array.isArray(source.enabledPlugins)
+  ) {
+    const cleanPlugins: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(source.enabledPlugins as Record<string, unknown>)) {
+      if (typeof v === 'boolean') {
+        cleanPlugins[k] = v;
+      }
+    }
+    patch.enabledPlugins = cleanPlugins;
+    fieldCount += 1;
+  }
+
+  if (Array.isArray(source.groqApiKeys)) {
+    patch.groqApiKeys = source.groqApiKeys.filter(
+      (k): k is string => typeof k === 'string' && k.trim().length > 0,
+    );
+    fieldCount += 1;
+  }
+
+  if (Array.isArray(source.aiProviders)) {
+    const validProviders = source.aiProviders
+      .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+      .map((p, idx) => ({
+        id:
+          typeof p.id === 'string' && p.id.trim()
+            ? p.id.trim()
+            : `ai_imp_${Date.now()}_${idx}`,
+        name: typeof p.name === 'string' ? p.name.trim() : 'Provider',
+        url: typeof p.url === 'string' ? p.url.trim().replace(/\/+$/, '') : '',
+        apiKey: typeof p.apiKey === 'string' ? p.apiKey.trim() : '',
+        model: typeof p.model === 'string' ? p.model.trim() : '',
+      }))
+      .filter((p) => p.url && p.model);
+    patch.aiProviders = validProviders;
+    fieldCount += 1;
+  }
+
+  if (fieldCount === 0) {
+    return {
+      ok: false,
+      error: 'No recognizable NekoUB settings fields were found in that JSON.',
+    };
+  }
+
+  return { ok: true, patch, fieldCount };
+}
