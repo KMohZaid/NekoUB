@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { Long } from '@mtcute/core';
+import { describe, expect, it, vi } from 'vitest';
+import { base64ToBytes, bytesToBase64, type INekoCryptoBridge } from '../../src/native/crypto-bridge';
 import { RnCryptoProvider } from '../../src/platform/rn/crypto-provider';
 
 function openSslAesEcbBlock(key: Uint8Array, block: Uint8Array, encrypt: boolean): Uint8Array {
@@ -117,5 +119,81 @@ describe('RnCryptoProvider', () => {
     const bytes = provider.randomBytes(64);
     expect(bytes.length).toBe(64);
     expect(bytes.some((b) => b !== 0)).toBe(true);
+  });
+
+  it('round-trips arbitrary binary buffers through bytesToBase64 and base64ToBytes', () => {
+    for (const len of [0, 1, 2, 3, 4, 31, 32, 64, 255, 256]) {
+      const buf = new Uint8Array(crypto.randomBytes(len));
+      const b64 = bytesToBase64(buf);
+      expect(b64).toBe(Buffer.from(buf).toString('base64'));
+      const decoded = base64ToBytes(b64);
+      expect(Buffer.from(decoded).equals(Buffer.from(buf))).toBe(true);
+    }
+  });
+
+  it('delegates pbkdf2, factorizePQ, and computeSrpParamsNative to native crypto bridge when available', async () => {
+    const fakeDerived = new Uint8Array(64).fill(0xab);
+    const fakeA = new Uint8Array(256).fill(0x11);
+    const fakeM1 = new Uint8Array(32).fill(0x22);
+    const mockBridge: INekoCryptoBridge = {
+      isAvailable: true,
+      pbkdf2: vi.fn(async () => fakeDerived),
+      factorizePQ: vi.fn(async () => [new Uint8Array([3]), new Uint8Array([5])] as [Uint8Array, Uint8Array]),
+      computeSrpParams: vi.fn(async () => ({ A: fakeA, M1: fakeM1 })),
+    };
+
+    const accel = new RnCryptoProvider(mockBridge);
+    const dk = await accel.pbkdf2(new Uint8Array([1, 2]), new Uint8Array([3, 4]), 100_000, 64, 'sha512');
+    expect(Buffer.from(dk).equals(Buffer.from(fakeDerived))).toBe(true);
+    expect(mockBridge.pbkdf2).toHaveBeenCalledTimes(1);
+
+    const [p, q] = await accel.factorizePQ(new Uint8Array([15]));
+    expect(Array.from(p)).toEqual([3]);
+    expect(Array.from(q)).toEqual([5]);
+
+    const srp = await accel.computeSrpParamsNative(
+      {
+        _: 'account.password',
+        srpId: Long.fromNumber(42),
+        srpB: new Uint8Array(256).fill(0x33),
+        currentAlgo: {
+          _: 'passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow',
+          salt1: new Uint8Array(8).fill(0x44),
+          salt2: new Uint8Array(8).fill(0x55),
+          g: 3,
+          p: new Uint8Array(256).fill(0x66),
+        },
+        newAlgo: { _: 'passwordKdfAlgoUnknown' },
+        newSecureAlgo: { _: 'securePasswordKdfAlgoUnknown' },
+        secureRandom: new Uint8Array(32),
+      },
+      'test-password',
+    );
+    expect(srp).not.toBeNull();
+    expect(srp?._).toBe('inputCheckPasswordSRP');
+    expect(srp?.srpId.toNumber()).toBe(42);
+    expect(Buffer.from(srp!.A).equals(Buffer.from(fakeA))).toBe(true);
+    expect(Buffer.from(srp!.M1).equals(Buffer.from(fakeM1))).toBe(true);
+  });
+
+  it('falls back cleanly to pure-JS pbkdf2 if native bridge rejects', async () => {
+    const failingBridge: INekoCryptoBridge = {
+      isAvailable: true,
+      pbkdf2: vi.fn(async () => {
+        throw new Error('simulated native failure');
+      }),
+      factorizePQ: vi.fn(async () => {
+        throw new Error('simulated native failure');
+      }),
+      computeSrpParams: vi.fn(async () => {
+        throw new Error('simulated native failure');
+      }),
+    };
+    const accel = new RnCryptoProvider(failingBridge);
+    const pw = new Uint8Array([0x80, 0xff, 0x00, 0xfe]); // raw non-UTF8 binary password
+    const salt = new Uint8Array([0x01, 0x02, 0x03]);
+    const dk = await accel.pbkdf2(pw, salt, 50, 64, 'sha512');
+    const expected = crypto.pbkdf2Sync(pw, salt, 50, 64, 'sha512');
+    expect(Buffer.from(dk).equals(expected)).toBe(true);
   });
 });

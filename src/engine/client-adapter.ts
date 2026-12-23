@@ -146,7 +146,25 @@ export class MtcuteClientAdapter implements NekoClient {
     await this.raw.connect();
     this.connectedFlag = true;
     try {
-      await this.getMe(true);
+      const [me, dcId] = await Promise.all([
+        this.raw.getMe(),
+        this.raw.getPrimaryDcId().catch(() => 2),
+      ]);
+      this.cachedProfile = mapMtcuteUserToProfile(me, dcId);
+
+      // Populate storage.self BEFORE starting updates loop so updateShortMessage
+      // immediately has `storage.self.getCached()`, then explicitly start UpdatesManager
+      // (which fetches updates.getState + attaches onServerUpdate -> handleUpdate),
+      // then notifyLoggedIn (updatesLoopActive is already true so no duplicate loop).
+      if (me?.raw && typeof this.raw.storage?.self?.storeFrom === 'function') {
+        await this.raw.storage.self.storeFrom(me.raw);
+      }
+      if (typeof this.raw.startUpdatesLoop === 'function') {
+        await this.raw.startUpdatesLoop();
+      }
+      if (me?.raw && typeof this.raw.notifyLoggedIn === 'function') {
+        await this.raw.notifyLoggedIn(me.raw);
+      }
     } catch {
       // May not be authorized yet (e.g. during auth flow)
     }

@@ -189,13 +189,22 @@ export class PluginManager {
     config: NekoConfig,
   ): Promise<boolean> {
     const selfId = client.selfId;
-    const senderId = message.sender.id ?? null;
+    let senderId: number | null = null;
+    let senderType: string | null = null;
+    try {
+      const sender = message.sender;
+      senderId = sender?.id ?? null;
+      senderType = sender?.type ?? null;
+    } catch {
+      senderId = null;
+      senderType = null;
+    }
 
     // CRITICAL: In Telegram MTProto, messages sent by the owner in Saved Messages
     // have `message.isOutgoing === false`! Always check senderId === selfId too.
     const isOwnerMsg =
-      message.isOutgoing ||
-      (selfId !== null && message.sender.type === 'user' && senderId === selfId);
+      Boolean(message.isOutgoing) ||
+      (selfId !== null && senderType === 'user' && senderId === selfId);
 
     // 1. Command dispatch (new messages only)
     let dispatchedCommand = false;
@@ -312,6 +321,11 @@ export class PluginManager {
     });
 
     const wakeTag = `cmd:${plugin.id}:${command.trigger}:${message.id}`;
+    this.engine.log(
+      'INFO',
+      'dispatcher',
+      `Running ${matchedPrefix}${command.trigger} (${decision.route}) in chat ${message.chat.id}`,
+    );
     try {
       await this.native.foregroundService.acquireCommandWakeLock(wakeTag, 120_000).catch(() => {});
       await command.handler(ctx);
@@ -334,7 +348,12 @@ export class PluginManager {
     botClient: NekoClient | null,
     config: NekoConfig,
   ): Promise<void> {
-    const isBotSender = message.sender.type === 'user' && message.sender.isBot;
+    let isBotSender = false;
+    try {
+      isBotSender = message.sender.type === 'user' && Boolean(message.sender.isBot);
+    } catch {
+      isBotSender = false;
+    }
 
     for (const { plugin, listener } of this.activeListeners) {
       if (Boolean(listener.edited) !== edited) continue;

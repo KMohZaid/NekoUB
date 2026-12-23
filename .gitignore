@@ -15,6 +15,7 @@ yarn-error.log*
 /android/
 *.keystore
 *.jks
+.nekoub-keystore.pass
 *.apk
 *.aab
 *.hbc

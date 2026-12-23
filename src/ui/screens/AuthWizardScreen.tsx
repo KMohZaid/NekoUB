@@ -117,11 +117,16 @@ export function AuthWizardScreen(): React.JSX.Element {
 
   // Active temporary MTProto auth client
   const authClientRef = useRef<INekoAuthClient | null>(null);
+  const prewarmPromiseRef = useRef<Promise<void> | null>(null);
+  const prewarmKeyRef = useRef<string | null>(null);
+  const scrollViewRef = useRef<ScrollView | null>(null);
   const otpInputRef = useRef<TextInput | null>(null);
 
   const destroyAuthClient = useCallback(async () => {
     const existing = authClientRef.current;
     authClientRef.current = null;
+    prewarmPromiseRef.current = null;
+    prewarmKeyRef.current = null;
     if (existing) {
       try {
         await existing.destroy();
@@ -220,7 +225,7 @@ export function AuthWizardScreen(): React.JSX.Element {
     [completeAuthLogin, destroyAuthClient, presetId, resolveCredentials],
   );
 
-  // Step 1 -> Step 2
+  // Step 1 -> Step 2 (pre-warm MTProto WebSocket + DH auth key while user types phone number)
   const handleContinueCredentials = () => {
     setError(null);
     const creds = resolveCredentials();
@@ -230,6 +235,25 @@ export function AuthWizardScreen(): React.JSX.Element {
     }
     haptic.selection();
     setStep('phone');
+
+    const credKey = `${presetId}:${creds.resolved.apiId}:${creds.resolved.apiHash}`;
+    void (async () => {
+      try {
+        await destroyAuthClient();
+        const client = createAuthClient(creds.resolved);
+        authClientRef.current = client;
+        prewarmKeyRef.current = credKey;
+        const p = client.connect();
+        prewarmPromiseRef.current = p;
+        await p;
+      } catch {
+        // If pre-warm fails, handleSendCode will cleanly create & connect a fresh client
+        if (prewarmKeyRef.current === credKey) {
+          prewarmPromiseRef.current = null;
+          prewarmKeyRef.current = null;
+        }
+      }
+    })();
   };
 
   // Step 2: Send verification code
@@ -247,10 +271,25 @@ export function AuthWizardScreen(): React.JSX.Element {
 
     setBusy(true);
     try {
-      await destroyAuthClient();
-      const client = createAuthClient(creds.resolved);
-      authClientRef.current = client;
-      await client.connect();
+      const credKey = `${presetId}:${creds.resolved.apiId}:${creds.resolved.apiHash}`;
+      let client: INekoAuthClient | null = null;
+      if (authClientRef.current && prewarmKeyRef.current === credKey) {
+        try {
+          if (prewarmPromiseRef.current) {
+            await prewarmPromiseRef.current;
+          }
+          client = authClientRef.current;
+        } catch {
+          client = null;
+        }
+      }
+      if (!client) {
+        await destroyAuthClient();
+        client = createAuthClient(creds.resolved);
+        authClientRef.current = client;
+        prewarmKeyRef.current = credKey;
+        await client.connect();
+      }
       const result = await client.sendCode(fullPhoneNumber);
 
       if (result.kind === 'authorized') {
@@ -412,9 +451,11 @@ export function AuthWizardScreen(): React.JSX.Element {
     <SafeAreaView style={styles.safeArea}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
+        keyboardVerticalOffset={Platform.OS === 'android' ? 24 : 0}
       >
         <ScrollView
+          ref={scrollViewRef}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -885,6 +926,9 @@ export function AuthWizardScreen(): React.JSX.Element {
                 secret
                 autoCapitalize="none"
                 autoCorrect={false}
+                onFocus={() => {
+                  setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 180);
+                }}
                 onSubmitEditing={handleVerifyPassword}
                 returnKeyType="done"
               />

@@ -22,6 +22,7 @@ import {
   type TelegramUserProfile,
 } from '../../engine/types';
 import { syncAutoStartOnBootPreference } from '../../native';
+import { deleteRnSessionDatabase } from '../../platform/rn/sqlite-storage';
 import type { SettingsSectionId } from '../constants/presets';
 
 const SNAPSHOT_THROTTLE_MS = 120;
@@ -388,6 +389,9 @@ export function EngineProvider({
 
   const completeAuthLogin = useCallback(
     async (params: AuthCompletionParams) => {
+      // Clear any previous session SQLite DB so the freshly authorized session is always imported cleanly
+      await engine.stop().catch(() => {});
+      await deleteRnSessionDatabase('nekoub_user_session.db');
       await engine.stores.settings.update({
         presetId: params.presetId,
         apiId: params.apiId,
@@ -409,6 +413,8 @@ export function EngineProvider({
       // Validate session string directly first when importSessionString helper is provided
       if (importSessionString) {
         const profile = await importSessionString(params.resolved, params.sessionString);
+        await engine.stop().catch(() => {});
+        await deleteRnSessionDatabase('nekoub_user_session.db');
         await engine.stores.settings.update({
           presetId: params.presetId,
           apiId: params.resolved.apiId,
@@ -464,6 +470,10 @@ export function EngineProvider({
       await engine.client?.logOut().catch(() => {});
     } finally {
       await engine.stop().catch(() => {});
+      await Promise.all([
+        deleteRnSessionDatabase('nekoub_user_session.db'),
+        deleteRnSessionDatabase('nekoub_bot_session.db'),
+      ]);
       await engine.stores.settings.update({
         sessionString: '',
         accountProfile: null,

@@ -1,4 +1,11 @@
 export * from './types';
+export {
+  getNativeCryptoBridge,
+  bytesToBase64,
+  base64ToBytes,
+  type INekoCryptoBridge,
+  type NativeSrpResult,
+} from './crypto-bridge';
 export { createMediaBridge } from './media-bridge';
 export { createShellBridge } from './shell-bridge';
 export {

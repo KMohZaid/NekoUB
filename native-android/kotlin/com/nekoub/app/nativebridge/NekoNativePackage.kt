@@ -8,6 +8,7 @@ import com.facebook.react.uimanager.ViewManager
 class NekoNativePackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
         listOf(
+            NekoCryptoModule(reactContext),
             NekoMediaModule(reactContext),
             NekoShellModule(reactContext),
             NekoForegroundModule(reactContext),

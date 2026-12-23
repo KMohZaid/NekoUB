@@ -6,6 +6,7 @@ IMAGE_NAME="${NEKOUB_BUILDER_IMAGE:-nekoub-android-builder:arm64}"
 GRADLE_CACHE_VOL="${NEKOUB_GRADLE_CACHE_VOL:-nekoub-gradle-cache}"
 BUILD_VARIANT="${1:-release}" # release | debug
 SKIP_PREBUILD="${SKIP_PREBUILD:-0}"
+PREBUILD_CLEAN="${PREBUILD_CLEAN:-0}"
 
 if ! docker image inspect "${IMAGE_NAME}" >/dev/null 2>&1; then
   echo "[build-android] Building ${IMAGE_NAME}..."
@@ -71,7 +72,11 @@ docker run --rm \
       npm ci
     fi
     if [ \"${SKIP_PREBUILD}\" != \"1\" ]; then
-      npx expo prebuild --platform android --clean --no-install
+      if [ \"${PREBUILD_CLEAN}\" = \"1\" ]; then
+        npx expo prebuild --platform android --clean --no-install
+      else
+        npx expo prebuild --platform android --no-install
+      fi
     fi
     printf 'sdk.dir=/opt/android-sdk\ncmake.dir=/usr\n' > android/local.properties
     cd android

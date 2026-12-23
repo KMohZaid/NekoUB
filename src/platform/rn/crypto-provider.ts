@@ -1,15 +1,17 @@
 import {
-  BaseCryptoProvider,
+  factorizePQSync,
   type IAesCtr,
   type ICryptoProvider,
   type IEncryptionScheme,
 } from '@mtcute/core/utils.js';
+import type { tl } from '@mtcute/core';
 import { unsafe as aesUnsafe } from '@noble/ciphers/aes.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha1 } from '@noble/hashes/legacy.js';
 import { pbkdf2Async } from '@noble/hashes/pbkdf2.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import { gzip as pakoGzip, inflate as pakoInflate, ungzip as pakoUngzip } from 'pako';
+import { getNativeCryptoBridge, type INekoCryptoBridge } from '../../native/crypto-bridge';
 
 const HASH_ALGORITHMS = {
   sha1,
@@ -30,13 +32,32 @@ type SupportedHashAlgo = keyof typeof HASH_ALGORITHMS;
  * - PBKDF2 uses pbkdf2Async so 100,000-iteration 2FA SRP derivation yields to the
  *   JS event loop instead of freezing the React Native UI thread.
  */
-export class RnCryptoProvider extends BaseCryptoProvider implements ICryptoProvider {
+export class RnCryptoProvider implements ICryptoProvider {
+  private readonly nativeCrypto: INekoCryptoBridge;
+
+  constructor(nativeCrypto?: INekoCryptoBridge) {
+    this.nativeCrypto = nativeCrypto ?? getNativeCryptoBridge();
+  }
+
   sha1(data: Uint8Array): Uint8Array {
     return sha1(data);
   }
 
   sha256(data: Uint8Array): Uint8Array {
     return sha256(data);
+  }
+
+  randomBytes(size: number): Uint8Array {
+    const buf = new Uint8Array(size);
+    this.randomFill(buf);
+    return buf;
+  }
+
+  factorizePQ(pq: Uint8Array): [Uint8Array, Uint8Array] | Promise<[Uint8Array, Uint8Array]> {
+    if (this.nativeCrypto.isAvailable) {
+      return this.nativeCrypto.factorizePQ(pq).catch(() => factorizePQSync(this, pq));
+    }
+    return factorizePQSync(this, pq);
   }
 
   async pbkdf2(
@@ -46,12 +67,56 @@ export class RnCryptoProvider extends BaseCryptoProvider implements ICryptoProvi
     keylen = 64,
     algo = 'sha512',
   ): Promise<Uint8Array> {
+    if (this.nativeCrypto.isAvailable) {
+      try {
+        return await this.nativeCrypto.pbkdf2(password, salt, iterations, keylen, algo);
+      } catch {
+        // Fall back to pure-JS implementation on unexpected native error
+      }
+    }
     const key = algo.toLowerCase() as SupportedHashAlgo;
     const hashFn = HASH_ALGORITHMS[key] ?? sha512;
     return pbkdf2Async(hashFn, password, salt, {
       c: iterations,
       dkLen: keylen,
     });
+  }
+
+  /**
+   * Native Android BoringSSL-accelerated Telegram 2FA SRP derivation.
+   * Returns `null` when unavailable or for unsupported KDF algorithms so
+   * `@mtcute/core` seamlessly falls back to its built-in JS derivation.
+   */
+  async computeSrpParamsNative(
+    request: tl.account.RawPassword,
+    password: string,
+  ): Promise<tl.RawInputCheckPasswordSRP | null> {
+    if (!this.nativeCrypto.isAvailable) return null;
+    const algo = request.currentAlgo;
+    if (
+      !algo ||
+      algo._ !== 'passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow' ||
+      !request.srpB ||
+      !request.srpId
+    ) {
+      return null;
+    }
+
+    const res = await this.nativeCrypto.computeSrpParams({
+      password,
+      salt1: algo.salt1,
+      salt2: algo.salt2,
+      g: algo.g,
+      p: algo.p,
+      srpB: request.srpB,
+    });
+
+    return {
+      _: 'inputCheckPasswordSRP',
+      srpId: request.srpId,
+      A: res.A,
+      M1: res.M1,
+    };
   }
 
   hmacSha256(data: Uint8Array, key: Uint8Array): Uint8Array {

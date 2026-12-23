@@ -33,17 +33,29 @@ class ExpoSqliteAdapter implements ISqliteDatabase {
   prepare<BindParameters extends unknown[]>(sql: string): ISqliteStatement<BindParameters> {
     const stmt = this.db.prepareSync(sql);
     this.preparedStatements.push(stmt);
+    const normalizeBind = (params: BindParameters): SQLite.SQLiteBindParams =>
+      params.map((p) => (p === undefined ? null : p)) as SQLite.SQLiteBindParams;
+
     return {
       run: (...params: BindParameters): void => {
-        stmt.executeSync(params as SQLite.SQLiteBindParams);
+        const res = stmt.executeSync(normalizeBind(params));
+        res.resetSync();
       },
       get: (...params: BindParameters): unknown => {
-        const res = stmt.executeSync(params as SQLite.SQLiteBindParams);
-        return res.getFirstSync() ?? undefined;
+        const res = stmt.executeSync(normalizeBind(params));
+        try {
+          return res.getFirstSync() ?? undefined;
+        } finally {
+          res.resetSync();
+        }
       },
       all: (...params: BindParameters): unknown[] => {
-        const res = stmt.executeSync(params as SQLite.SQLiteBindParams);
-        return res.getAllSync();
+        const res = stmt.executeSync(normalizeBind(params));
+        try {
+          return res.getAllSync();
+        } finally {
+          res.resetSync();
+        }
       },
     };
   }

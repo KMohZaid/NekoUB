@@ -160,9 +160,17 @@ export class NekoEngine implements INekoEngine {
       this.userClient = created.client;
       this.userTriggerExit = created.triggerExit ?? null;
 
+      // Wire MTProto event listeners BEFORE connecting so early connection/update events are never missed
+      this.bindClientListeners(this.userClient);
+
       await this.userClient.connect();
       const me = await this.userClient.getMe(true);
       this.account = me;
+      this.log('INFO', 'engine', `MTProto updates loop active (DC ${me.dcId}, ID ${me.id})`);
+
+      // Non-blocking warm-up of recent dialogs so supergroup/channel access hashes
+      // are cached in SQLite peers table for instant command handling & edits.
+      void this.userClient.getDialogs({ limit: 50 }).catch(() => {});
 
       // Auto-fill Sticker default `stickersetBase` from Telegram profile when unset
       const updatedConfig = await this.stores.settings.applyAccountDefaults(me);
@@ -192,9 +200,6 @@ export class NekoEngine implements INekoEngine {
           this.log('WARNING', 'engine', `Assistant bot failed to start (continuing userbot-only): ${msg}`);
         }
       }
-
-      // Wire MTProto event listeners
-      this.bindClientListeners(this.userClient);
 
       // Activate all enabled public plugins
       const latestConfig = this.stores.settings.get();

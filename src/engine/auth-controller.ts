@@ -5,6 +5,7 @@ import {
   type ICorePlatform,
   type ITelegramStorageProvider,
   type TelegramTransport,
+  type tl,
 } from '@mtcute/core';
 import type { ICryptoProvider } from '@mtcute/core/utils.js';
 import { BaseTelegramClient, TelegramClient } from '@mtcute/core/client.js';
@@ -43,10 +44,11 @@ export class MtcuteAuthClient implements INekoAuthClient {
   private cachedPasswordInfo: AuthPasswordInfo | null = null;
 
   constructor(creds: ResolvedCredentials, deps: AuthClientRuntimeDeps = {}) {
+    const cryptoProvider = deps.crypto ?? new RnCryptoProvider();
     const base = new BaseTelegramClient({
       apiId: creds.apiId,
       apiHash: creds.apiHash,
-      crypto: deps.crypto ?? new RnCryptoProvider(),
+      crypto: cryptoProvider,
       transport: deps.transport ?? new RnWebSocketTransport(),
       platform: deps.platform ?? new RnPlatform(),
       storage: deps.storage ?? new MemoryStorage(),
@@ -58,6 +60,27 @@ export class MtcuteAuthClient implements INekoAuthClient {
         }),
       },
     });
+
+    // Accelerate Telegram 2FA SRP derivation (100k PBKDF2-SHA512 + 3x 2048-bit modPow)
+    // using Android native BoringSSL when available (~150ms vs ~90s in Hermes JS).
+    const maybeNativeSrp = cryptoProvider as ICryptoProvider & {
+      computeSrpParamsNative?: (
+        request: tl.account.RawPassword,
+        password: string,
+      ) => Promise<tl.RawInputCheckPasswordSRP | null>;
+    };
+    if (typeof maybeNativeSrp.computeSrpParamsNative === 'function') {
+      const originalComputeSrp = base.computeSrpParams.bind(base);
+      base.computeSrpParams = async (request, password) => {
+        try {
+          const nativeRes = await maybeNativeSrp.computeSrpParamsNative!(request, password);
+          if (nativeRes) return nativeRes;
+        } catch {
+          // Fall back cleanly to @mtcute/core JS SRP derivation
+        }
+        return originalComputeSrp(request, password);
+      };
+    }
 
     this.client = new TelegramClient({
       client: base,
