@@ -40,6 +40,15 @@ export function formatExecHtml(command: string, result: ShellExecResult): string
   const timedOutTag = result.timedOut ? ' (timed out)' : '';
   parts.push(`<b>Return Code:</b> <code>${result.exitCode}</code>${timedOutTag}`);
 
+  if (
+    /permission denied/i.test(stderr) &&
+    (/\/storage\/|\/sdcard/i.test(command) || /\/storage\/|\/sdcard/i.test(stderr))
+  ) {
+    parts.push(
+      '<i>Tip: Grant <b>All Files Access</b> in NekoUB → Settings → Optional Permissions to read/write shared storage.</i>',
+    );
+  }
+
   return truncate(parts.join('\n\n'), 4000);
 }
 

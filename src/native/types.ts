@@ -253,11 +253,76 @@ export interface IForegroundServiceBridge {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Unified Native Bridge
+// 4. NekoPythonModule (Chaquopy Embedded CPython 3.12)
+// ---------------------------------------------------------------------------
+
+export interface PythonEvalContext {
+  chatId: number;
+  senderId: number | null;
+  messageId: number;
+  text: string;
+  argsText: string;
+  isOutgoing: boolean;
+  reply: {
+    id: number;
+    chatId: number;
+    senderId: number | null;
+    text: string;
+  } | null;
+  me: {
+    id: number;
+    firstName: string;
+    lastName: string | null;
+    username: string | null;
+    displayName: string;
+  } | null;
+}
+
+export interface PythonEvalResult {
+  stdout: string;
+  stderr: string;
+  killed: boolean;
+  durationMs: number;
+  pythonVersion?: string;
+}
+
+export interface INekoPythonBridge {
+  readonly isAvailable: boolean;
+  getVersion(): Promise<string | null>;
+  eval(taskId: string, code: string, context: PythonEvalContext): Promise<PythonEvalResult>;
+  kill(taskId: string): Promise<boolean>;
+  killAll(): Promise<number>;
+}
+
+// ---------------------------------------------------------------------------
+// 5. NekoPermissionsModule (Optional Android Permissions)
+// ---------------------------------------------------------------------------
+
+export interface AndroidPermissionsStatus {
+  allFilesAccess: boolean;
+  mediaAccess: boolean;
+  notifications: boolean;
+  batteryUnrestricted: boolean;
+  sdkInt: number;
+}
+
+export interface INekoPermissionsBridge {
+  readonly isAvailable: boolean;
+  getStatus(): Promise<AndroidPermissionsStatus>;
+  requestAllFilesAccess(): Promise<boolean>;
+  requestMediaPermissions(): Promise<boolean>;
+  requestNotifications(): Promise<boolean>;
+  openAppSettings(): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// 6. Unified Native Bridge
 // ---------------------------------------------------------------------------
 
 export interface INekoNativeBridge {
   media: INekoMediaBridge;
   shell: INekoShellBridge;
   foregroundService: IForegroundServiceBridge;
+  python?: INekoPythonBridge;
+  permissions?: INekoPermissionsBridge;
 }

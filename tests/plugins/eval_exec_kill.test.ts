@@ -1,31 +1,112 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { INekoShellBridge } from '../../src/native/types';
-import { evalPlugin, evaluateJsCode } from '../../src/plugins/utility/eval';
+import type {
+  INekoPythonBridge,
+  INekoShellBridge,
+  PythonEvalContext,
+  PythonEvalResult,
+} from '../../src/native/types';
+import { evalPlugin, formatPythonEvalHtml } from '../../src/plugins/utility/eval';
 import { execPlugin } from '../../src/plugins/utility/exec';
 import { killPlugin } from '../../src/plugins/utility/kill';
 import { mockContext } from './helpers/mock';
 
-describe('eval sandbox', () => {
-  it('evaluates expressions, statements, async code, and captures print/console', async () => {
-    const expr = await evaluateJsCode('2 + 3 * 4', {});
-    expect(expr.stdout).toBe('14');
-    expect(expr.stderr).toBe('');
+function createMockPythonBridge(
+  handler?: (
+    taskId: string,
+    code: string,
+    context?: PythonEvalContext,
+  ) => Promise<PythonEvalResult>,
+): INekoPythonBridge {
+  return {
+    isAvailable: true,
+    getVersion: vi.fn(async () => 'Python 3.12.15 (aarch64)'),
+    eval: vi.fn(
+      handler ??
+        (async (_taskId, code) => ({
+          stdout: `ran: ${code}`,
+          stderr: '',
+          killed: false,
+          durationMs: 7,
+          pythonVersion: 'Python 3.12.15 (aarch64)',
+        })),
+    ),
+    kill: vi.fn(async () => true),
+    killAll: vi.fn(async () => 0),
+  };
+}
 
-    const stmt = await evaluateJsCode(
-      'const x = await Promise.resolve(21); print("val", x * 2); console.warn("careful");',
-      {},
+describe('eval plugin (Chaquopy Python)', () => {
+  it('formats Python eval output with language-python code blocks', () => {
+    const okHtml = formatPythonEvalHtml('2 + 3 * 4', {
+      stdout: '14',
+      stderr: '',
+      killed: false,
+      durationMs: 4,
+    });
+    expect(okHtml).toContain('<code class="language-python">2 + 3 * 4</code>');
+    expect(okHtml).toContain('<b>OUTPUT:</b>\n<pre>14</pre>');
+
+    const errHtml = formatPythonEvalHtml('1 / 0', {
+      stdout: '',
+      stderr: 'ZeroDivisionError: division by zero',
+      killed: false,
+      durationMs: 3,
+    });
+    expect(errHtml).toContain('<b>ERROR:</b>\n<pre>ZeroDivisionError: division by zero</pre>');
+
+    const killedHtml = formatPythonEvalHtml('while True: pass', {
+      stdout: '',
+      stderr: '',
+      killed: true,
+      durationMs: 50,
+    });
+    expect(killedHtml).toContain('EVAL killed by user');
+  });
+
+  it('shows unavailable message when Chaquopy Python bridge is absent', async () => {
+    const m = mockContext({ argsText: '1 + 1', trigger: 'eval' });
+    m.raw.native = {} as never;
+
+    await evalPlugin.commands[0].handler(m.ctx);
+    expect(m.responses[0]).toContain('Embedded Python (Chaquopy) is not available');
+  });
+
+  it('executes Python code via native bridge and forwards Telegram context', async () => {
+    const python = createMockPythonBridge(async (_taskId, _code, context) => ({
+      stdout: `chat=${context?.chatId} args=${context?.argsText}`,
+      stderr: '',
+      killed: false,
+      durationMs: 11,
+    }));
+
+    const m = mockContext({ argsText: 'print(chat_id)', trigger: 'eval' });
+    m.raw.native = { python } as never;
+
+    await evalPlugin.commands[0].handler(m.ctx);
+    expect(python.eval).toHaveBeenCalledOnce();
+    const lastEdit = String(m.client.editMessage.mock.calls.at(-1)?.[0]?.text);
+    expect(lastEdit).toContain('language-python');
+    expect(lastEdit).toContain('chat=-1001234567890');
+    expect(lastEdit).toContain('args=print(chat_id)');
+    expect(m.tasks.size).toBe(0);
+  });
+
+  it('supports cancelling an active Python eval via .kill', async () => {
+    let resolveEval!: (res: PythonEvalResult) => void;
+    const python = createMockPythonBridge(
+      () =>
+        new Promise<PythonEvalResult>((resolve) => {
+          resolveEval = resolve;
+        }),
     );
-    expect(stmt.stdout).toBe('val 42');
-    expect(stmt.stderr).toBe('careful');
-  });
+    python.kill = vi.fn(async () => {
+      resolveEval({ stdout: '', stderr: '', killed: true, durationMs: 25 });
+      return true;
+    });
 
-  it('captures runtime errors cleanly without throwing', async () => {
-    const res = await evaluateJsCode('throw new Error("boom")', {});
-    expect(res.stderr).toContain('boom');
-  });
+    const m = mockContext({ argsText: 'import time; time.sleep(60)', trigger: 'eval' });
+    m.raw.native = { python } as never;
 
-  it('supports cooperative abort cancellation via AbortSignal and .kill', async () => {
-    const m = mockContext({ argsText: 'await sleep(60_000)', trigger: 'eval' });
     const evalPromise = evalPlugin.commands[0].handler(m.ctx);
 
     await vi.waitFor(() => {
@@ -44,9 +125,10 @@ describe('eval sandbox', () => {
     await killPlugin.commands[0].handler(killCtx.ctx);
     await evalPromise;
 
+    expect(python.kill).toHaveBeenCalledOnce();
     expect(killCtx.responses[0]).toContain('Killed 1 task(s)');
-    const lastEdit = m.client.editMessage.mock.calls.at(-1)?.[0]?.text;
-    expect(String(lastEdit)).toContain('EVAL killed by user');
+    const lastEdit = String(m.client.editMessage.mock.calls.at(-1)?.[0]?.text);
+    expect(lastEdit).toContain('EVAL killed by user');
   });
 });
 
@@ -85,6 +167,31 @@ describe('exec plugin & kill service', () => {
     expect(lastEdit).toContain('Linux android');
     expect(lastEdit).toContain('Return Code:</b> <code>0</code>');
     expect(m.tasks.size).toBe(0);
+  });
+
+  it('appends All Files Access hint when .exec hits Permission denied on shared storage', async () => {
+    const shell: INekoShellBridge = {
+      isAvailable: true,
+      exec: vi.fn(async () => ({
+        stdout: '',
+        stderr: 'cat: /storage/emulated/0/temp.py: Permission denied\n',
+        exitCode: 1,
+        killed: false,
+        timedOut: false,
+        durationMs: 8,
+      })),
+      kill: vi.fn(async () => true),
+      killAll: vi.fn(async () => 0),
+    };
+
+    const m = mockContext({ argsText: 'cat /storage/emulated/0/temp.py', trigger: 'exec' });
+    m.raw.native = { shell } as never;
+
+    await execPlugin.commands[0].handler(m.ctx);
+    const lastEdit = String(m.client.editMessage.mock.calls.at(-1)?.[0]?.text);
+    expect(lastEdit).toContain('Permission denied');
+    expect(lastEdit).toContain('Optional Permissions');
+    expect(lastEdit).toContain('All Files Access');
   });
 
   it('blocks non-owners from .kill service and allows owner to stop engine + FGS', async () => {

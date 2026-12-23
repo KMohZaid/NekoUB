@@ -1,23 +1,35 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { createAuthClient, createMobileEngine, importSessionString } from './src/engine';
+import {
+  createAuthClient,
+  createMobileEngine,
+  getOrCreateSingletonEngine,
+  importSessionString,
+  type INekoEngine,
+} from './src/engine';
 import { createNativeBridge } from './src/native';
 import { getAllPublicPlugins } from './src/plugins';
 import { AppNavigator, EngineProvider, colors } from './src/ui';
 
 /**
- * NekoUB Android root entry point ("Twilight Neko" Edition).
- *
- * Wires the portable MTProto/plugin engine, Android native bridge,
- * and all 24 public plugins into the reactive mobile UI.
+ * Return the process-wide NekoUB engine singleton so swiping NekoUB from
+ * Android Recents and reopening it re-attaches seamlessly to the live
+ * background userbot with zero reconnect or state reset.
  */
-export default function App(): React.JSX.Element {
-  const engine = useMemo(() => {
+export function getSharedMobileEngine(): INekoEngine {
+  return getOrCreateSingletonEngine(() => {
     const nativeBridge = createNativeBridge();
     const plugins = getAllPublicPlugins();
     return createMobileEngine(nativeBridge, plugins);
-  }, []);
+  });
+}
+
+/**
+ * NekoUB Android root entry point ("Twilight Neko" Edition).
+ */
+export default function App(): React.JSX.Element {
+  const engine = getSharedMobileEngine();
 
   return (
     <SafeAreaProvider>

@@ -12,6 +12,8 @@ const {
 const NDK_VERSION = '27.3.13750724';
 const FFMPEG_KIT_DEP = 'dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9';
 const EXIF_DEP = 'androidx.exifinterface:exifinterface:1.3.7';
+const CHAQUOPY_VERSION = '17.2.0';
+const CHAQUOPY_PYTHON_VERSION = '3.12';
 
 const REQUIRED_PERMISSIONS = [
   'android.permission.INTERNET',
@@ -22,6 +24,10 @@ const REQUIRED_PERMISSIONS = [
   'android.permission.WAKE_LOCK',
   'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
   'android.permission.RECEIVE_BOOT_COMPLETED',
+  'android.permission.MANAGE_EXTERNAL_STORAGE',
+  'android.permission.READ_MEDIA_IMAGES',
+  'android.permission.READ_MEDIA_VIDEO',
+  'android.permission.READ_MEDIA_AUDIO',
 ];
 
 function setGradleProperty(props, key, value) {
@@ -64,6 +70,18 @@ function withNekoNativeFiles(config) {
         for (const entry of fs.readdirSync(srcKotlinDir)) {
           if (entry.endsWith('.kt')) {
             fs.copyFileSync(path.join(srcKotlinDir, entry), path.join(dstKotlinDir, entry));
+          }
+        }
+      }
+
+      // Copy Chaquopy embedded Python sources (nekoub_eval.py)
+      const srcPythonDir = path.join(projectRoot, 'native-android', 'python');
+      const dstPythonDir = path.join(platformProjectRoot, 'app', 'src', 'main', 'python');
+      if (fs.existsSync(srcPythonDir)) {
+        fs.mkdirSync(dstPythonDir, { recursive: true });
+        for (const entry of fs.readdirSync(srcPythonDir)) {
+          if (entry.endsWith('.py')) {
+            fs.copyFileSync(path.join(srcPythonDir, entry), path.join(dstPythonDir, entry));
           }
         }
       }
@@ -146,6 +164,12 @@ function withNekoGradleProperties(config) {
 function withNekoProjectBuildGradle(config) {
   return withProjectBuildGradle(config, (modConfig) => {
     let contents = modConfig.modResults.contents;
+    if (!contents.includes('com.chaquo.python:gradle')) {
+      contents = contents.replace(
+        "classpath('com.android.tools.build:gradle')",
+        `classpath('com.android.tools.build:gradle')\n    classpath('com.chaquo.python:gradle:${CHAQUOPY_VERSION}')`,
+      );
+    }
     if (!contents.includes("findProperty('android.ndkVersion')")) {
       const ndkExtBlock = `ext {\n  ndkVersion = findProperty('android.ndkVersion') ?: '${NDK_VERSION}'\n}\n\n`;
       if (contents.includes('apply plugin: "expo-root-project"')) {
@@ -169,6 +193,14 @@ function withNekoProjectBuildGradle(config) {
 function withNekoAppBuildGradle(config) {
   return withAppBuildGradle(config, (modConfig) => {
     let contents = modConfig.modResults.contents;
+
+    // 0. Apply Chaquopy embedded Python 3.12 plugin for `.eval`
+    if (!contents.includes('apply plugin: "com.chaquo.python"')) {
+      contents = contents.replace(
+        'apply plugin: "com.facebook.react"',
+        'apply plugin: "com.facebook.react"\napply plugin: "com.chaquo.python"',
+      );
+    }
 
     // 1. Support HERMESC_COMMAND env override (needed on aarch64 Linux hosts)
     if (!contents.includes('HERMESC_COMMAND')) {
@@ -235,6 +267,18 @@ function withNekoAppBuildGradle(config) {
         'implementation("com.facebook.react:react-android")',
         `implementation("com.facebook.react:react-android")\n    implementation("${FFMPEG_KIT_DEP}")\n    implementation("${EXIF_DEP}")`,
       );
+    }
+
+    // 6. Configure Chaquopy ABI filter (arm64-v8a) & Python 3.12 build interpreter
+    if (!contents.includes('abiFilters "arm64-v8a"')) {
+      contents = contents.replace(
+        /(defaultConfig\s*\{[\s\S]*?versionName\s+"[^"]+")/,
+        '$1\n        ndk {\n            abiFilters "arm64-v8a"\n        }',
+      );
+    }
+    if (!contents.includes('chaquopy {')) {
+      const chaquopyBlock = `\nchaquopy {\n    defaultConfig {\n        version = "${CHAQUOPY_PYTHON_VERSION}"\n        buildPython(System.getenv("CHAQUOPY_BUILD_PYTHON") ?: "/usr/bin/python3")\n    }\n}\n`;
+      contents = `${contents.trimEnd()}\n${chaquopyBlock}`;
     }
 
     modConfig.modResults.contents = contents;

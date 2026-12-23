@@ -107,6 +107,7 @@ export function AppNavigator(): React.JSX.Element {
           <DashboardScreen
             onOpenLogs={() => setActiveTab('Logs')}
             onOpenPlugins={() => setActiveTab('Plugins')}
+            onOpenPermissions={() => handleConfigureSection('permissions')}
           />
         ) : activeTab === 'Plugins' ? (
           <PluginsScreen onConfigureSection={handleConfigureSection} />

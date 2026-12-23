@@ -10,10 +10,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.facebook.react.ReactApplication
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -59,16 +62,26 @@ class NekoForegroundService : Service() {
                 return START_STICKY
             }
             else -> {
+                val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val persistedKeepWakeLock = prefs.getBoolean(PREF_KEEP_WAKELOCK, true)
+                val isStickyRestart = intent == null
+                val isBootAutoStart = intent?.action == ACTION_BOOT_AUTOSTART
+
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: latestTitle
-                val text = intent?.getStringExtra(EXTRA_TEXT) ?: latestText
+                val text = intent?.getStringExtra(EXTRA_TEXT)
+                    ?: if (isStickyRestart || isBootAutoStart) "Reconnecting userbot in background…" else latestText
                 val channelName = intent?.getStringExtra(EXTRA_CHANNEL_NAME) ?: latestChannelName
-                val keepWakeLock = intent?.getBooleanExtra(EXTRA_KEEP_WAKELOCK, latestKeepWakeLock)
-                    ?: latestKeepWakeLock
+                val keepWakeLock = if (intent != null && intent.hasExtra(EXTRA_KEEP_WAKELOCK)) {
+                    intent.getBooleanExtra(EXTRA_KEEP_WAKELOCK, persistedKeepWakeLock)
+                } else {
+                    persistedKeepWakeLock
+                }
 
                 latestTitle = title
                 latestText = text
                 latestChannelName = channelName
                 latestKeepWakeLock = keepWakeLock
+                prefs.edit().putBoolean(PREF_KEEP_WAKELOCK, keepWakeLock).apply()
 
                 ensureChannel(this, channelName)
                 val notification = buildNotification(this, title, text)
@@ -78,6 +91,12 @@ class NekoForegroundService : Service() {
                 val wasRunning = running.getAndSet(true)
                 if (!wasRunning) {
                     actionListener?.invoke("started")
+                }
+
+                // If Android restarted the START_STICKY service after OOM or boot auto-start
+                // without an Activity, warm up ReactHost headless so the singleton engine starts.
+                if (isStickyRestart || isBootAutoStart) {
+                    ensureReactHostStartedHeadless()
                 }
                 return START_STICKY
             }
@@ -100,6 +119,17 @@ class NekoForegroundService : Service() {
             actionListener?.invoke("stopped")
         }
         super.onDestroy()
+    }
+
+    private fun ensureReactHostStartedHeadless() {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val app = application as? ReactApplication ?: return@post
+                app.reactHost?.start()
+            } catch (_: Throwable) {
+                // Best effort; opening the app will also start ReactHost
+            }
+        }
     }
 
     private fun repostSelfNotification() {
@@ -219,6 +249,7 @@ class NekoForegroundService : Service() {
         const val NOTIFICATION_ID = 42001
 
         const val ACTION_START = "com.nekoub.app.action.START"
+        const val ACTION_BOOT_AUTOSTART = "com.nekoub.app.action.BOOT_AUTOSTART"
         const val ACTION_UPDATE = "com.nekoub.app.action.UPDATE"
         const val ACTION_RECONNECT = "com.nekoub.app.action.RECONNECT"
         const val ACTION_STOP = "com.nekoub.app.action.STOP"
@@ -231,6 +262,7 @@ class NekoForegroundService : Service() {
 
         const val PREFS_NAME = "nekoub_prefs"
         const val PREF_AUTO_START_ON_BOOT = "autoStartOnBoot"
+        const val PREF_KEEP_WAKELOCK = "keepWakeLock"
 
         val running = AtomicBoolean(false)
         private val wakeLockHeldFlag = AtomicBoolean(false)

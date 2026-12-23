@@ -97,6 +97,7 @@ export function mapPluginCategoryToFilter(category: PluginCategory): PluginFilte
 
 export type SettingsSectionId =
   | 'core'
+  | 'permissions'
   | 'stickers'
   | 'ai'
   | 'tts'
@@ -120,6 +121,8 @@ export function getSettingsSectionForPlugin(pluginId: string): SettingsSectionId
     case 'sangmata':
     case 'spam':
       return 'integrations';
+    case 'eval':
+      return 'permissions';
     case 'exec':
     case 'help':
     case 'reload':

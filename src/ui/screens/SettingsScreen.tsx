@@ -16,14 +16,19 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BatteryCharging,
+  Bell,
   Bot,
   Check,
   CheckCircle2,
   ChevronRight,
   Copy,
+  ExternalLink,
   Eye,
   EyeOff,
+  FolderOpen,
   Globe,
+  Image as ImageIcon,
   Info,
   Languages,
   LogOut,
@@ -33,6 +38,7 @@ import {
   RotateCcw,
   Save,
   Shield,
+  ShieldCheck,
   Sliders,
   Sticker,
   Trash2,
@@ -112,9 +118,15 @@ export function SettingsScreen(): React.JSX.Element {
   const {
     config,
     snapshot,
+    permissions,
     updateConfig,
     resetStickerDefaults,
     signOut,
+    requestAllFilesAccess,
+    requestMediaPermissions,
+    requestNotificationsPermission,
+    requestBatteryExemption,
+    openAppSettings,
     settingsTargetSection,
     jumpToSettingsSection,
   } = useEngine();
@@ -567,7 +579,7 @@ export function SettingsScreen(): React.JSX.Element {
     TTS_VOICES.find((v) => v.id === draft.ttsDefaultVoice) ?? TTS_VOICES[0];
 
   const activePreset = getPresetOption(config.presetId);
-  const appVersion = Constants.expoConfig?.version ?? '2.0.2';
+  const appVersion = Constants.expoConfig?.version ?? '2.0.4';
 
   const handleCopySession = async () => {
     if (!config.sessionString) return;
@@ -801,7 +813,216 @@ export function SettingsScreen(): React.JSX.Element {
           </Card>
         </View>
 
-        {/* 2. STICKERS (.kang) */}
+        {/* 2. OPTIONAL PERMISSIONS */}
+        <View onLayout={registerSection('permissions')}>
+          <GroupTitle
+            icon={<ShieldCheck size={16} color={colors.mint} />}
+            title="Optional Permissions"
+            right={
+              <StatusPill
+                label={
+                  permissions.allFilesAccess &&
+                  permissions.notifications &&
+                  permissions.batteryUnrestricted
+                    ? 'Ready'
+                    : 'Optional'
+                }
+                tone={
+                  permissions.allFilesAccess &&
+                  permissions.notifications &&
+                  permissions.batteryUnrestricted
+                    ? 'mint'
+                    : 'amber'
+                }
+                compact
+              />
+            }
+          />
+          <Card
+            accent={highlightedSection === 'permissions' ? 'sakura' : 'none'}
+            style={styles.card}
+          >
+            <Text style={styles.helperIntro}>
+              Grant optional Android permissions so .exec, embedded Python .eval, and media plugins can access shared storage without Permission denied.
+            </Text>
+
+            {/* All Files Access */}
+            <View style={styles.permRow}>
+              <View
+                style={[
+                  styles.permIconBox,
+                  !permissions.allFilesAccess && styles.permIconBoxWarn,
+                ]}
+              >
+                <FolderOpen
+                  size={17}
+                  color={permissions.allFilesAccess ? colors.mint : colors.amber}
+                />
+              </View>
+              <View style={styles.permBody}>
+                <View style={styles.permTitleLine}>
+                  <Text style={styles.permTitle}>All Files Access</Text>
+                  <StatusPill
+                    label={permissions.allFilesAccess ? 'Granted' : 'Off'}
+                    tone={permissions.allFilesAccess ? 'mint' : 'amber'}
+                    compact
+                  />
+                </View>
+                <Text style={styles.permDesc}>
+                  Lets .exec & .eval read/write files under /storage/emulated/0 without Permission denied.
+                </Text>
+                {!permissions.allFilesAccess ? (
+                  <Button
+                    label="Allow All Files Access"
+                    variant="secondary"
+                    compact
+                    onPress={() => {
+                      haptic.light();
+                      void requestAllFilesAccess();
+                    }}
+                    style={styles.permActionBtn}
+                  />
+                ) : null}
+              </View>
+            </View>
+
+            <Divider />
+
+            {/* Photos, Videos & Audio */}
+            <View style={styles.permRow}>
+              <View style={styles.permIconBox}>
+                <ImageIcon
+                  size={17}
+                  color={permissions.mediaAccess ? colors.mint : colors.lavender}
+                />
+              </View>
+              <View style={styles.permBody}>
+                <View style={styles.permTitleLine}>
+                  <Text style={styles.permTitle}>Photos, Videos & Audio</Text>
+                  <StatusPill
+                    label={permissions.mediaAccess ? 'Granted' : 'Optional'}
+                    tone={permissions.mediaAccess ? 'mint' : 'muted'}
+                    compact
+                  />
+                </View>
+                <Text style={styles.permDesc}>
+                  Scoped Android media permission for sticker, video & audio plugins.
+                </Text>
+                {!permissions.mediaAccess ? (
+                  <Button
+                    label="Allow Media Access"
+                    variant="outline"
+                    compact
+                    onPress={() => {
+                      haptic.light();
+                      void requestMediaPermissions();
+                    }}
+                    style={styles.permActionBtn}
+                  />
+                ) : null}
+              </View>
+            </View>
+
+            <Divider />
+
+            {/* Notifications */}
+            <View style={styles.permRow}>
+              <View
+                style={[
+                  styles.permIconBox,
+                  !permissions.notifications && styles.permIconBoxWarn,
+                ]}
+              >
+                <Bell
+                  size={17}
+                  color={permissions.notifications ? colors.mint : colors.amber}
+                />
+              </View>
+              <View style={styles.permBody}>
+                <View style={styles.permTitleLine}>
+                  <Text style={styles.permTitle}>Persistent Notifications</Text>
+                  <StatusPill
+                    label={permissions.notifications ? 'Granted' : 'Off'}
+                    tone={permissions.notifications ? 'mint' : 'amber'}
+                    compact
+                  />
+                </View>
+                <Text style={styles.permDesc}>
+                  Displays the live Foreground Service status notification while running.
+                </Text>
+                {!permissions.notifications ? (
+                  <Button
+                    label="Allow Notifications"
+                    variant="secondary"
+                    compact
+                    onPress={() => {
+                      haptic.light();
+                      void requestNotificationsPermission();
+                    }}
+                    style={styles.permActionBtn}
+                  />
+                ) : null}
+              </View>
+            </View>
+
+            <Divider />
+
+            {/* Unrestricted Battery */}
+            <View style={styles.permRow}>
+              <View
+                style={[
+                  styles.permIconBox,
+                  !permissions.batteryUnrestricted && styles.permIconBoxWarn,
+                ]}
+              >
+                <BatteryCharging
+                  size={17}
+                  color={permissions.batteryUnrestricted ? colors.mint : colors.amber}
+                />
+              </View>
+              <View style={styles.permBody}>
+                <View style={styles.permTitleLine}>
+                  <Text style={styles.permTitle}>Unrestricted Battery</Text>
+                  <StatusPill
+                    label={permissions.batteryUnrestricted ? 'Exempt' : 'Restricted'}
+                    tone={permissions.batteryUnrestricted ? 'mint' : 'amber'}
+                    compact
+                  />
+                </View>
+                <Text style={styles.permDesc}>
+                  Prevents Android Doze from sleeping MTProto sockets in the background.
+                </Text>
+                {!permissions.batteryUnrestricted ? (
+                  <Button
+                    label="Set Battery Unrestricted"
+                    variant="secondary"
+                    compact
+                    onPress={() => {
+                      haptic.light();
+                      void requestBatteryExemption();
+                    }}
+                    style={styles.permActionBtn}
+                  />
+                ) : null}
+              </View>
+            </View>
+
+            <Button
+              label="Open Android App Info"
+              variant="outline"
+              compact
+              icon={<ExternalLink size={13} color={colors.textSecondary} />}
+              onPress={() => {
+                haptic.light();
+                void openAppSettings();
+              }}
+              fullWidth
+              style={{ marginTop: spacing.md }}
+            />
+          </Card>
+        </View>
+
+        {/* 3. STICKERS (.kang) */}
         <View onLayout={registerSection('stickers')}>
           <GroupTitle
             icon={<Sticker size={16} color={colors.sky} />}
@@ -1498,7 +1719,7 @@ export function SettingsScreen(): React.JSX.Element {
             <View style={styles.creditsBox}>
               <Info size={14} color={colors.textMuted} style={{ marginTop: 2 }} />
               <Text style={styles.creditsText}>
-                MIT License • Built with 100% TypeScript & MTProto on Android. Inspired by Ultroid, Catuserbot, UniBorg, Userge, UsergeX, and UltroidX. Nya~
+                MIT License • Built with TypeScript, MTProto & Embedded Python 3.12 (Chaquopy) on Android. Inspired by Ultroid, Catuserbot, UniBorg, Userge, UsergeX, and UltroidX. Nya~
               </Text>
             </View>
           </Card>
@@ -1879,6 +2100,50 @@ const styles = StyleSheet.create({
   helperIntro: {
     ...typography.caption,
     marginBottom: spacing.md,
+  },
+  permRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.md,
+  },
+  permIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.md,
+    backgroundColor: colors.input,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  permIconBoxWarn: {
+    backgroundColor: colors.amberSoft,
+    borderColor: colors.amberBorder,
+  },
+  permBody: {
+    flex: 1,
+  },
+  permTitleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  permTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textPrimary,
+    flexShrink: 1,
+  },
+  permDesc: {
+    ...typography.caption,
+    marginTop: 3,
+    lineHeight: 17,
+  },
+  permActionBtn: {
+    alignSelf: 'flex-start',
+    marginTop: spacing.sm,
   },
   previewBox: {
     backgroundColor: colors.canvas,

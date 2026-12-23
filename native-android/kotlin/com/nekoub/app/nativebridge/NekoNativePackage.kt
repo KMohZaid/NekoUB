@@ -10,6 +10,8 @@ class NekoNativePackage : ReactPackage {
         listOf(
             NekoCryptoModule(reactContext),
             NekoTcpModule(reactContext),
+            NekoPythonModule(reactContext),
+            NekoPermissionsModule(reactContext),
             NekoMediaModule(reactContext),
             NekoShellModule(reactContext),
             NekoForegroundModule(reactContext),

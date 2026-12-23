@@ -21,7 +21,10 @@ import {
   type ResolvedCredentials,
   type TelegramUserProfile,
 } from '../../engine/types';
-import { syncAutoStartOnBootPreference } from '../../native';
+import {
+  syncAutoStartOnBootPreference,
+  type AndroidPermissionsStatus,
+} from '../../native';
 import { deleteRnSessionDatabase } from '../../platform/rn/sqlite-storage';
 import type { SettingsSectionId } from '../constants/presets';
 
@@ -61,6 +64,14 @@ const INITIAL_STATS: DashboardStats = {
   transportMode: 'websocket',
 };
 
+const INITIAL_PERMISSIONS: AndroidPermissionsStatus = {
+  allFilesAccess: false,
+  mediaAccess: false,
+  notifications: true,
+  batteryUnrestricted: true,
+  sdkInt: 0,
+};
+
 export interface AuthCompletionParams {
   presetId: CredentialPresetId;
   apiId: number;
@@ -86,6 +97,7 @@ export interface EngineContextValue {
   isAuthorized: boolean;
   logs: LogEntry[];
   stats: DashboardStats;
+  permissions: AndroidPermissionsStatus;
 
   startEngine: () => Promise<void>;
   stopEngine: () => Promise<void>;
@@ -102,7 +114,12 @@ export interface EngineContextValue {
   loginWithSessionString: (params: SessionImportParams) => Promise<void>;
 
   refreshStats: () => Promise<void>;
+  refreshPermissions: () => Promise<void>;
   requestBatteryExemption: () => Promise<void>;
+  requestAllFilesAccess: () => Promise<void>;
+  requestMediaPermissions: () => Promise<void>;
+  requestNotificationsPermission: () => Promise<void>;
+  openAppSettings: () => Promise<void>;
   clearLogs: () => void;
 
   settingsTargetSection: SettingsSectionId | null;
@@ -149,7 +166,9 @@ export function EngineProvider({
   importSessionString,
   children,
 }: EngineProviderProps): React.JSX.Element {
-  const [ready, setReady] = useState(false);
+  // If the singleton engine is already running/starting (e.g. reopened after swiping
+  // from Recents), render immediately without flashing a loading/connecting screen!
+  const [ready, setReady] = useState(() => engine.state !== 'stopped');
   const [bootError, setBootError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<EngineSnapshot>(() => engine.getSnapshot());
   const [config, setConfig] = useState<NekoConfig>(() => {
@@ -163,6 +182,7 @@ export function EngineProvider({
     engine.getRecentLogs(MAX_UI_LOGS),
   );
   const [stats, setStats] = useState<DashboardStats>(INITIAL_STATS);
+  const [permissions, setPermissions] = useState<AndroidPermissionsStatus>(INITIAL_PERMISSIONS);
   const [settingsTargetSection, setSettingsTargetSection] =
     useState<SettingsSectionId | null>(null);
 
@@ -231,20 +251,42 @@ export function EngineProvider({
     }
   }, [engine]);
 
+  const refreshPermissions = useCallback(async () => {
+    try {
+      const perms = engine.native.permissions;
+      if (perms?.isAvailable) {
+        const next = await perms.getStatus();
+        setPermissions(next);
+      } else {
+        const battery = await engine.native.foregroundService
+          .isBatteryOptimizationIgnored()
+          .catch(() => true);
+        setPermissions((prev) => ({ ...prev, batteryUnrestricted: battery }));
+      }
+    } catch {
+      // Keep previous permissions state
+    }
+  }, [engine]);
+
   // Hydrate settings & wire subscriptions
   useEffect(() => {
     let mounted = true;
 
     const init = async () => {
       try {
-        const loaded = await engine.stores.settings.load();
+        // If singleton engine is already live (re-attached after Recents swipe),
+        // read cached config & refresh live stats without touching MTProto state.
+        const loaded =
+          engine.state !== 'stopped' && engine.stores.settings.get().sessionString.trim()
+            ? engine.stores.settings.get()
+            : await engine.stores.settings.load();
         if (!mounted) return;
         setConfig(loaded);
         setSnapshot(engine.getSnapshot());
         setLogs(engine.getRecentLogs(MAX_UI_LOGS));
         void syncAutoStartOnBootPreference(loaded.autoStartOnBoot).catch(() => {});
         const fgRunning = await engine.native.foregroundService.isRunning().catch(() => false);
-        await refreshStats();
+        await Promise.all([refreshStats(), refreshPermissions()]);
         if (mounted) {
           setReady(true);
           if (
@@ -334,10 +376,11 @@ export function EngineProvider({
       void refreshStats();
     });
 
-    // Re-check battery exemption & stats whenever app returns to foreground
+    // Re-check battery exemption, optional permissions & stats whenever app returns to foreground
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         void refreshStats();
+        void refreshPermissions();
       }
     });
 
@@ -351,7 +394,7 @@ export function EngineProvider({
       if (snapshotTimerRef.current) clearTimeout(snapshotTimerRef.current);
       if (logsTimerRef.current) clearTimeout(logsTimerRef.current);
     };
-  }, [engine, refreshStats]);
+  }, [engine, refreshStats, refreshPermissions]);
 
   // Refresh foreground service status whenever engine state changes
   useEffect(() => {
@@ -534,8 +577,38 @@ export function EngineProvider({
     await engine.native.foregroundService.requestBatteryOptimizationExemption();
     setTimeout(() => {
       void refreshStats();
+      void refreshPermissions();
     }, 600);
-  }, [engine, refreshStats]);
+  }, [engine, refreshStats, refreshPermissions]);
+
+  const requestAllFilesAccess = useCallback(async () => {
+    await engine.native.permissions?.requestAllFilesAccess();
+    setTimeout(() => {
+      void refreshPermissions();
+    }, 600);
+  }, [engine, refreshPermissions]);
+
+  const requestMediaPermissions = useCallback(async () => {
+    await engine.native.permissions?.requestMediaPermissions();
+    setTimeout(() => {
+      void refreshPermissions();
+    }, 600);
+  }, [engine, refreshPermissions]);
+
+  const requestNotificationsPermission = useCallback(async () => {
+    if (engine.native.permissions?.isAvailable) {
+      await engine.native.permissions.requestNotifications();
+    } else {
+      await ensureAndroidNotificationPermission();
+    }
+    setTimeout(() => {
+      void refreshPermissions();
+    }, 600);
+  }, [engine, refreshPermissions]);
+
+  const openAppSettings = useCallback(async () => {
+    await engine.native.permissions?.openAppSettings();
+  }, [engine]);
 
   const clearLogs = useCallback(() => {
     engine.clearLogs();
@@ -554,6 +627,7 @@ export function EngineProvider({
       isAuthorized,
       logs,
       stats,
+      permissions,
       startEngine,
       stopEngine,
       reconnectEngine,
@@ -566,7 +640,12 @@ export function EngineProvider({
       completeAuthLogin,
       loginWithSessionString,
       refreshStats,
+      refreshPermissions,
       requestBatteryExemption,
+      requestAllFilesAccess,
+      requestMediaPermissions,
+      requestNotificationsPermission,
+      openAppSettings,
       clearLogs,
       settingsTargetSection,
       jumpToSettingsSection: setSettingsTargetSection,
@@ -580,6 +659,7 @@ export function EngineProvider({
       isAuthorized,
       logs,
       stats,
+      permissions,
       startEngine,
       stopEngine,
       reconnectEngine,
@@ -592,7 +672,12 @@ export function EngineProvider({
       completeAuthLogin,
       loginWithSessionString,
       refreshStats,
+      refreshPermissions,
       requestBatteryExemption,
+      requestAllFilesAccess,
+      requestMediaPermissions,
+      requestNotificationsPermission,
+      openAppSettings,
       clearLogs,
       settingsTargetSection,
     ],

@@ -19,12 +19,13 @@ class NekoBootReceiver : BroadcastReceiver() {
         val autoStart = prefs.getBoolean(NekoForegroundService.PREF_AUTO_START_ON_BOOT, false)
         if (!autoStart) return
 
+        val keepWakeLock = prefs.getBoolean(NekoForegroundService.PREF_KEEP_WAKELOCK, true)
         val serviceIntent = Intent(context, NekoForegroundService::class.java).apply {
-            this.action = NekoForegroundService.ACTION_START
+            this.action = NekoForegroundService.ACTION_BOOT_AUTOSTART
             putExtra(NekoForegroundService.EXTRA_TITLE, "NekoUB")
-            putExtra(NekoForegroundService.EXTRA_TEXT, "Tap to reconnect userbot after reboot")
+            putExtra(NekoForegroundService.EXTRA_TEXT, "Starting userbot in background…")
             putExtra(NekoForegroundService.EXTRA_CHANNEL_NAME, "NekoUB Userbot Service")
-            putExtra(NekoForegroundService.EXTRA_KEEP_WAKELOCK, false)
+            putExtra(NekoForegroundService.EXTRA_KEEP_WAKELOCK, keepWakeLock)
         }
 
         try {

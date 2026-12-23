@@ -14,8 +14,10 @@ import {
   AlertTriangle,
   BatteryCharging,
   Bell,
+  ChevronRight,
   Clock,
   Cpu,
+  FolderOpen,
   Layers,
   Play,
   Power,
@@ -47,6 +49,7 @@ import {
 interface DashboardScreenProps {
   onOpenLogs: () => void;
   onOpenPlugins: () => void;
+  onOpenPermissions: () => void;
 }
 
 function getEngineStatusBadge(state: EngineState): { label: string; tone: BadgeTone } {
@@ -84,12 +87,14 @@ function levelColor(level: LogLevel): string {
 export function DashboardScreen({
   onOpenLogs,
   onOpenPlugins,
+  onOpenPermissions,
 }: DashboardScreenProps): React.JSX.Element {
   const {
     snapshot,
     config,
     logs,
     stats,
+    permissions,
     startEngine,
     stopEngine,
     reconnectEngine,
@@ -433,6 +438,37 @@ export function DashboardScreen({
               style={{ marginTop: spacing.md }}
             />
           ) : null}
+
+          <View style={styles.healthDivider} />
+
+          <Pressable
+            onPress={() => {
+              haptic.light();
+              onOpenPermissions();
+            }}
+            style={styles.healthRow}
+          >
+            <View style={styles.healthIconBox}>
+              <FolderOpen
+                size={18}
+                color={permissions.allFilesAccess ? colors.mint : colors.lavender}
+              />
+            </View>
+            <View style={styles.healthText}>
+              <Text style={styles.healthTitle}>Optional Permissions</Text>
+              <Text style={styles.healthSub}>
+                {permissions.allFilesAccess
+                  ? 'All Files Access granted for .exec & .eval'
+                  : 'Grant All Files & Media access for .exec & plugins'}
+              </Text>
+            </View>
+            <StatusPill
+              label={permissions.allFilesAccess ? 'Granted' : 'Manage'}
+              tone={permissions.allFilesAccess ? 'mint' : 'lavender'}
+              compact
+            />
+            <ChevronRight size={16} color={colors.textMuted} />
+          </Pressable>
         </Card>
 
         {/* Quick Stats 2x2 Grid */}

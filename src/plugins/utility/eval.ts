@@ -1,133 +1,63 @@
 import type { Message } from '@mtcute/core';
 import type { Plugin, PluginContext } from '../../engine/types';
-import {
-  abortError,
-  actorPrefix,
-  errorMessage,
-  escapeHtml,
-  isAbortError,
-  safeJson,
-  sleep,
-  truncate,
-} from '../core/helpers';
+import type {
+  INekoPythonBridge,
+  PythonEvalContext,
+  PythonEvalResult,
+} from '../../native/types';
+import { actorPrefix, errorMessage, escapeHtml, truncate } from '../core/helpers';
 
-const AsyncFunction: new (...args: string[]) => (...values: unknown[]) => Promise<unknown> =
-  Object.getPrototypeOf(async function () {}).constructor;
+const activePythonTasks = new Map<string, INekoPythonBridge>();
 
-const activeEvalControllers = new Set<AbortController>();
-
-export interface EvalResult {
-  stdout: string;
-  stderr: string;
-  returnValue: unknown;
-  hasReturnValue: boolean;
+function resolvePythonBridge(ctx: PluginContext): INekoPythonBridge | null {
+  return ctx.native?.python ?? null;
 }
 
-function formatPrintArg(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value instanceof Error) return value.stack || `${value.name}: ${value.message}`;
-  if (value === null || value === undefined || typeof value !== 'object') return String(value);
-  return safeJson(value, 2);
-}
-
-/**
- * Evaluate JavaScript code asynchronously inside Hermes / V8 with captured output
- * and cooperative abort cancellation via `AbortSignal`.
- */
-export async function evaluateJsCode(
-  code: string,
-  bindings: Record<string, unknown>,
-  signal?: AbortSignal,
-): Promise<EvalResult> {
-  if (signal?.aborted) {
-    throw abortError('Eval aborted');
-  }
-
-  const stdoutLines: string[] = [];
-  const stderrLines: string[] = [];
-
-  const print = (...args: unknown[]) => {
-    stdoutLines.push(args.map(formatPrintArg).join(' '));
-  };
-
-  const capturedConsole = {
-    log: (...args: unknown[]) => stdoutLines.push(args.map(formatPrintArg).join(' ')),
-    info: (...args: unknown[]) => stdoutLines.push(args.map(formatPrintArg).join(' ')),
-    debug: (...args: unknown[]) => stdoutLines.push(args.map(formatPrintArg).join(' ')),
-    dir: (obj: unknown) => stdoutLines.push(formatPrintArg(obj)),
-    warn: (...args: unknown[]) => stderrLines.push(args.map(formatPrintArg).join(' ')),
-    error: (...args: unknown[]) => stderrLines.push(args.map(formatPrintArg).join(' ')),
-  };
-
-  const fullBindings: Record<string, unknown> = {
-    ...bindings,
-    print,
-    console: capturedConsole,
-    signal,
-    sleep: (ms: number) => sleep(ms, signal),
-  };
-
-  const paramNames = Object.keys(fullBindings);
-  const paramValues = paramNames.map((k) => fullBindings[k]);
-
-  let fn: (...values: unknown[]) => Promise<unknown>;
-  try {
-    fn = new AsyncFunction(...paramNames, `return (\n${code}\n);`);
-  } catch (err) {
-    if (err instanceof SyntaxError) {
-      fn = new AsyncFunction(...paramNames, code);
-    } else {
-      throw err;
-    }
-  }
-
-  let abortCleanup: (() => void) | undefined;
-  const runPromise = (async () => {
-    try {
-      const value = await fn(...paramValues);
-      if (value !== undefined) {
-        stdoutLines.push(formatPrintArg(value));
-      }
-      return { returnValue: value, hasReturnValue: value !== undefined };
-    } catch (err) {
-      if (isAbortError(err)) throw err;
-      const trace = err instanceof Error ? err.stack || err.message : String(err);
-      stderrLines.push(trace);
-      return { returnValue: undefined, hasReturnValue: false };
-    }
-  })();
-
-  let outcome: { returnValue: unknown; hasReturnValue: boolean };
-  if (signal) {
-    const abortPromise = new Promise<never>((_resolve, reject) => {
-      if (signal.aborted) {
-        reject(abortError('Eval aborted'));
-        return;
-      }
-      const onAbort = () => reject(abortError('Eval aborted'));
-      signal.addEventListener('abort', onAbort, { once: true });
-      abortCleanup = () => signal.removeEventListener('abort', onAbort);
-    });
-    try {
-      outcome = await Promise.race([runPromise, abortPromise]);
-    } finally {
-      abortCleanup?.();
-    }
-  } else {
-    outcome = await runPromise;
-  }
-
+function buildPythonContext(
+  ctx: PluginContext,
+  reply: Message | null,
+): PythonEvalContext {
+  const acc =
+    (typeof ctx.engine.getSnapshot === 'function' ? ctx.engine.getSnapshot().account : null) ??
+    ctx.config.accountProfile ??
+    null;
   return {
-    stdout: stdoutLines.join('\n'),
-    stderr: stderrLines.join('\n'),
-    returnValue: outcome.returnValue,
-    hasReturnValue: outcome.hasReturnValue,
+    chatId: ctx.chatId,
+    senderId: ctx.senderId,
+    messageId: ctx.message.id,
+    text: ctx.rawText,
+    argsText: ctx.argsText,
+    isOutgoing: Boolean(ctx.message.isOutgoing),
+    reply: reply
+      ? {
+          id: reply.id,
+          chatId: reply.chat.id,
+          senderId: reply.sender?.id ?? null,
+          text: reply.text ?? '',
+        }
+      : null,
+    me: acc
+      ? {
+          id: acc.id,
+          firstName: acc.firstName,
+          lastName: acc.lastName,
+          username: acc.username,
+          displayName: acc.displayName,
+        }
+      : null,
   };
 }
 
-function formatEvalHtml(code: string, result: EvalResult): string {
+export function formatPythonEvalHtml(code: string, result: PythonEvalResult): string {
+  if (result.killed) {
+    return (
+      `❌ <b>EVAL killed by user</b>\n\n` +
+      `<b>Code:</b>\n<pre><code class="language-python">${escapeHtml(truncate(code, 500))}</code></pre>`
+    );
+  }
+
   const parts: string[] = [
-    `<b>Code:</b>\n<pre><code class="language-js">${escapeHtml(truncate(code, 1000))}</code></pre>`,
+    `<b>Code:</b>\n<pre><code class="language-python">${escapeHtml(truncate(code, 1000))}</code></pre>`,
   ];
 
   const stdout = result.stdout.trim();
@@ -169,23 +99,23 @@ async function editOrSendStatus(
 
 export const evalPlugin: Plugin = {
   id: 'eval',
-  displayName: 'Eval',
+  displayName: 'Python Eval',
   category: 'Utility',
-  description: 'Evaluate JavaScript code asynchronously inside the Hermes runtime.',
-  onDisable() {
-    for (const ctrl of activeEvalControllers) {
-      ctrl.abort();
-    }
-    activeEvalControllers.clear();
+  description: 'Evaluate Python 3.12 code (sync & async) using the embedded Chaquopy engine.',
+  async onDisable() {
+    const entries = Array.from(activePythonTasks.entries());
+    activePythonTasks.clear();
+    await Promise.allSettled(entries.map(([taskId, py]) => py.kill(taskId)));
   },
   commands: [
     {
       trigger: 'eval',
-      description: 'Evaluate JavaScript code asynchronously and show output.',
-      usage: '{cmd} <js code>',
+      description: 'Evaluate Python code (sync or async) using Chaquopy and show output.',
+      usage: '{cmd} <python code>',
       examples: [
-        { command: '{cmd} print("hello")', description: 'Run a short JS statement.' },
-        { command: '{cmd} await client.getMe()', description: 'Evaluate an async expression.' },
+        { command: '{cmd} print("hello")', description: 'Run a short Python statement.' },
+        { command: '{cmd} sys.version', description: 'Inspect embedded Python version.' },
+        { command: '{cmd} await asyncio.sleep(0.2); print("done")', description: 'Run async Python code.' },
       ],
       sudo: true,
       share: false,
@@ -194,16 +124,25 @@ export const evalPlugin: Plugin = {
         const code = ctx.argsText.trim();
         if (!code) {
           const p = actorPrefix(ctx);
-          await ctx.respond(`Usage: <code>${escapeHtml(p)}eval &lt;js code&gt;</code>`, {
+          await ctx.respond(`Usage: <code>${escapeHtml(p)}eval &lt;python code&gt;</code>`, {
             parseMode: 'html',
           });
+          return;
+        }
+
+        const python = resolvePythonBridge(ctx);
+        if (!python || !python.isAvailable) {
+          await ctx.respond(
+            '❌ Embedded Python (Chaquopy) is not available on this platform.',
+            { parseMode: 'html' },
+          );
           return;
         }
 
         let statusMsg: Message | null = ctx.actorIsOwner ? ctx.message : null;
         try {
           const sent = await ctx.respond(
-            `Evaluating:\n<pre><code class="language-js">${escapeHtml(truncate(code, 1000))}</code></pre>`,
+            `Evaluating:\n<pre><code class="language-python">${escapeHtml(truncate(code, 1000))}</code></pre>`,
             { parseMode: 'html' },
           );
           if (sent[0]) statusMsg = sent[0];
@@ -212,10 +151,11 @@ export const evalPlugin: Plugin = {
         }
 
         const reply = await ctx.getReply().catch(() => null);
-        const controller = new AbortController();
-        activeEvalControllers.add(controller);
-
+        const pyCtx = buildPythonContext(ctx, reply);
         const taskKey = `${ctx.chatId}:${ctx.message.id}`;
+        let killedByUser = false;
+
+        activePythonTasks.set(taskKey, python);
         ctx.engine.registerTask({
           key: taskKey,
           chatId: ctx.chatId,
@@ -223,47 +163,38 @@ export const evalPlugin: Plugin = {
           type: 'EVAL',
           label: truncate(code.replace(/\s+/g, ' '), 80),
           startedAt: Date.now(),
-          cancel: () => {
-            controller.abort();
+          cancel: async () => {
+            killedByUser = true;
+            await python.kill(taskKey);
           },
         });
 
         try {
-          const result = await evaluateJsCode(
-            code,
-            {
-              ctx,
-              client: ctx.client,
-              app: ctx.client,
-              msg: ctx.message,
-              message: ctx.message,
-              reply,
-              stores: ctx.engine.stores,
-              config: ctx.config,
-              engine: ctx.engine,
-            },
-            controller.signal,
-          );
-
-          await editOrSendStatus(ctx, statusMsg, formatEvalHtml(code, result));
-          ctx.log('INFO', `Evaluated code: ${truncate(code, 50)}`);
+          const result = await python.eval(taskKey, code, pyCtx);
+          const finalResult: PythonEvalResult = killedByUser
+            ? { ...result, killed: true }
+            : result;
+          await editOrSendStatus(ctx, statusMsg, formatPythonEvalHtml(code, finalResult));
+          ctx.log('INFO', `Evaluated Python code: ${truncate(code, 50)}`);
         } catch (err) {
-          if (isAbortError(err) || controller.signal.aborted) {
-            const killedText =
+          if (killedByUser) {
+            await editOrSendStatus(
+              ctx,
+              statusMsg,
               `❌ <b>EVAL killed by user</b>\n\n` +
-              `<b>Code:</b>\n<pre><code class="language-js">${escapeHtml(truncate(code, 500))}</code></pre>`;
-            await editOrSendStatus(ctx, statusMsg, killedText);
+                `<b>Code:</b>\n<pre><code class="language-python">${escapeHtml(truncate(code, 500))}</code></pre>`,
+            );
             ctx.log('INFO', 'Eval command was cancelled');
           } else {
             await editOrSendStatus(
               ctx,
               statusMsg,
-              `<pre>${escapeHtml(`Error evaluating code:\n${errorMessage(err)}`)}</pre>`,
+              `<pre>${escapeHtml(`Error evaluating Python code:\n${errorMessage(err)}`)}</pre>`,
             );
             ctx.log('ERROR', `Error in eval command: ${errorMessage(err)}`);
           }
         } finally {
-          activeEvalControllers.delete(controller);
+          activePythonTasks.delete(taskKey);
           ctx.engine.unregisterTask(taskKey);
         }
       },

@@ -61,6 +61,11 @@ export { createPluginContext, type CreatePluginContextParams } from './plugin-co
 export { PluginManager } from './plugin-manager';
 export { NekoEngine, type ClientFactoryResult, type NekoEngineOptions } from './runtime';
 export { createMobileEngine } from './bootstrap';
+export {
+  getOrCreateSingletonEngine,
+  getExistingSingletonEngine,
+  resetSingletonEngine,
+} from './singleton';
 
 // Re-export convenient Settings helper for UI
 export { deriveStickersetBase } from '../storage/settings-store';

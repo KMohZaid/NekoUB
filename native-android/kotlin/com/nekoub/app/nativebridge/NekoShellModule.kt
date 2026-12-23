@@ -1,6 +1,7 @@
 package com.nekoub.app.nativebridge
 
 import android.os.Build
+import android.os.Environment
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -76,9 +77,28 @@ class NekoShellModule(
                 }
 
                 val pb = ProcessBuilder("/system/bin/sh", "-c", command)
-                val cwdFile = if (!cwdPath.isNullOrBlank()) File(cwdPath) else reactContext.filesDir
+                val homeDir = reactContext.filesDir
+                val cwdFile = if (!cwdPath.isNullOrBlank()) File(cwdPath) else homeDir
                 if (cwdFile.exists() && cwdFile.isDirectory) {
                     pb.directory(cwdFile)
+                }
+
+                // Populate standard POSIX shell environment variables so `~/`, `$HOME`,
+                // `$SHELL`, `$TMPDIR`, and `$SDCARD` work naturally inside `.exec`.
+                val env = pb.environment()
+                if (homeDir != null) {
+                    env["HOME"] = homeDir.absolutePath
+                }
+                env["SHELL"] = "/system/bin/sh"
+                env["TERM"] = "xterm-256color"
+                env["LANG"] = "en_US.UTF-8"
+                reactContext.cacheDir?.let { env["TMPDIR"] = it.absolutePath }
+                try {
+                    Environment.getExternalStorageDirectory()?.let { env["SDCARD"] = it.absolutePath }
+                } catch (_: Throwable) {
+                }
+                if (cwdFile != null && cwdFile.exists()) {
+                    env["PWD"] = cwdFile.absolutePath
                 }
 
                 process = pb.start()

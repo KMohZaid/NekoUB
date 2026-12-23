@@ -116,6 +116,7 @@ export function mockContext(init: MockCtxInit = {}) {
     }),
     getAllCommands: vi.fn(() => []),
     resolveCanonicalCommand: vi.fn(() => null),
+    getSnapshot: vi.fn(() => ({ account: null })),
     log: vi.fn(),
   };
 
