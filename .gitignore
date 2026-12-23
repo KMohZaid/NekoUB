@@ -1,64 +1,57 @@
-# Environment variables
-.env*
+# Dependencies & JS build artifacts
+node_modules/
+.expo/
+dist/
+web-build/
+coverage/
+.vitest/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
 
-# Session files
+# Android / Gradle build outputs & signing secrets (keep android/ source tracked!)
+android/.gradle/
+android/.cxx/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+*.keystore
+*.jks
+*.apk
+*.aab
+*.hbc
+
+# Local user environment, sessions, caches & private plugins (NEVER commit)
+.env*
 *.session
 *.session-journal
+private_plugins/
+.sticker_cache.json
+.sticker_index.sqlite3*
+.automessages.json
+downloads/
+logs/
+*.log
+unknown_errors.txt
+viv-impressed.gif
 
-# Private plugins (not tracked in git)
-private_plugins/*
-!private_plugins/__init__.py
-!private_plugins/README.md
-!private_plugins/example.py
-
-# Python
+# Legacy Python & local agent/editor directories
+.venv/
+venv/
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual environments
-venv/
-.venv/
-env/
-ENV/
-
-# IDE
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.claude/
+.gstack/
+.ignore/
+.superpowers/
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-
-# Logs
-*.log
-logs/
-
-# Local untracked files
-.ignore/
-
-# Sticker cache
-.sticker_cache.json
-.sticker_index.sqlite3*
-
-# Automated messages state (.am)
-.automessages.json
-
-# Docker
-docker-compose.override.yml
