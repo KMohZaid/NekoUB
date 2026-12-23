@@ -135,15 +135,54 @@ CREATE INDEX IF NOT EXISTS stickers_pack_media
   ON sticker_items(pack_id, is_video, verified, mime_type, size);
 `;
 
+function isStaleNativeDbError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.includes('NullPointerException') ||
+    msg.includes('AccessClosedResourceException') ||
+    msg.includes('NativeDatabase.prepareSync') ||
+    msg.includes('closed')
+  );
+}
+
 class ExpoNekoDatabase implements NekoDatabase {
-  constructor(private readonly db: SQLite.SQLiteDatabase) {}
+  private closedByCaller = false;
+
+  constructor(
+    private db: SQLite.SQLiteDatabase,
+    private readonly dbName: string,
+  ) {}
+
+  private reopen(): void {
+    const fresh = SQLite.openDatabaseSync(this.dbName);
+    fresh.execSync(
+      'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;',
+    );
+    this.db = fresh;
+  }
+
+  private withRetry<T>(op: () => T): T {
+    try {
+      return op();
+    } catch (err) {
+      if (!this.closedByCaller && isStaleNativeDbError(err)) {
+        this.reopen();
+        return op();
+      }
+      throw err;
+    }
+  }
 
   async exec(sql: string): Promise<void> {
-    this.db.execSync(sql);
+    this.withRetry(() => {
+      this.db.execSync(sql);
+    });
   }
 
   async run(sql: string, params: readonly SqlParam[] = []): Promise<SqlRunResult> {
-    const res = this.db.runSync(sql, params as SQLite.SQLiteBindParams);
+    const res = this.withRetry(() =>
+      this.db.runSync(sql, params as SQLite.SQLiteBindParams),
+    );
     return {
       changes: res.changes,
       lastInsertRowId: res.lastInsertRowId,
@@ -151,16 +190,22 @@ class ExpoNekoDatabase implements NekoDatabase {
   }
 
   async getFirst<T>(sql: string, params: readonly SqlParam[] = []): Promise<T | null> {
-    const row = this.db.getFirstSync<T>(sql, params as SQLite.SQLiteBindParams);
+    const row = this.withRetry(() =>
+      this.db.getFirstSync<T>(sql, params as SQLite.SQLiteBindParams),
+    );
     return row ?? null;
   }
 
   async getAll<T>(sql: string, params: readonly SqlParam[] = []): Promise<T[]> {
-    return this.db.getAllSync<T>(sql, params as SQLite.SQLiteBindParams);
+    return this.withRetry(() =>
+      this.db.getAllSync<T>(sql, params as SQLite.SQLiteBindParams),
+    );
   }
 
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    this.db.execSync('BEGIN IMMEDIATE');
+    this.withRetry(() => {
+      this.db.execSync('BEGIN IMMEDIATE');
+    });
     try {
       const result = await fn();
       this.db.execSync('COMMIT');
@@ -176,6 +221,7 @@ class ExpoNekoDatabase implements NekoDatabase {
   }
 
   async close(): Promise<void> {
+    this.closedByCaller = true;
     this.db.closeSync();
   }
 }
@@ -184,7 +230,7 @@ class ExpoNekoDatabase implements NekoDatabase {
 export function openNekoDatabaseSync(dbName = 'nekoub.db'): NekoDatabase {
   const raw = SQLite.openDatabaseSync(dbName);
   raw.execSync(SCHEMA_SQL);
-  return new ExpoNekoDatabase(raw);
+  return new ExpoNekoDatabase(raw, dbName);
 }
 
 /** Open and migrate the unified NekoUB SQLite database (`nekoub.db`, WAL mode). */

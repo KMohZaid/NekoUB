@@ -579,7 +579,7 @@ export function SettingsScreen(): React.JSX.Element {
     TTS_VOICES.find((v) => v.id === draft.ttsDefaultVoice) ?? TTS_VOICES[0];
 
   const activePreset = getPresetOption(config.presetId);
-  const appVersion = Constants.expoConfig?.version ?? '2.0.4';
+  const appVersion = Constants.expoConfig?.version ?? '2.0.5';
 
   const handleCopySession = async () => {
     if (!config.sessionString) return;

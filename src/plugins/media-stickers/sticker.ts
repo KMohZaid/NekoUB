@@ -1221,7 +1221,7 @@ export function createStickerPlugin(): Plugin {
       fileMime,
     });
     return {
-      file: uploaded.inputFile,
+      file: uploaded,
       emojis,
     };
   }
@@ -2935,7 +2935,7 @@ export function createStickerPlugin(): Plugin {
               });
               const stickerMedia: InputMediaLike = {
                 type: 'sticker',
-                file: uploaded.inputFile,
+                file: uploaded,
                 fileName,
                 fileMime,
                 isAnimated: false,

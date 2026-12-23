@@ -351,9 +351,35 @@ class NekoMediaModule(
                 val dstFile = File(dst)
                 ensureParentDir(dstFile)
 
-                val filters = "scale=$maxSide:$maxSide:force_original_aspect_ratio=decrease," +
-                    "pad=$maxSide:$maxSide:(ow-iw)/2:(oh-ih)/2:color=black@0," +
-                    "fps=$fps"
+                // Detect whether the input actually carries an alpha channel (e.g. transparent GIF/WebP/WebM).
+                // Telegram GIFs are opaque H.264 MP4s (yuv420p) — keeping them yuv420p avoids unnecessary alpha
+                // overhead and prevents FFmpeg 8's libvpx-vp9 from mis-tagging RGB/GBR color_space in Profile 0.
+                val hasAlpha = try {
+                    val probe = FFprobeKit.getMediaInformation(src).mediaInformation
+                    val fmt = (probe?.format ?: "").lowercase(Locale.US)
+                    val firstVideo = probe?.streams?.firstOrNull {
+                        it.type?.equals("video", ignoreCase = true) == true
+                    }
+                    val pix = firstVideo?.allProperties?.optString("pix_fmt", "")?.lowercase(Locale.US) ?: ""
+                    fmt.contains("gif") ||
+                        fmt.contains("webp") ||
+                        pix.contains("yuva") ||
+                        pix.contains("rgba") ||
+                        pix.contains("bgra") ||
+                        pix.contains("argb") ||
+                        pix.contains("abgr") ||
+                        pix.contains("pal8") ||
+                        pix.contains("gbrap")
+                } catch (_: Throwable) {
+                    false
+                }
+                val outPixFmt = if (hasAlpha) "yuva420p" else "yuv420p"
+
+                // Telegram video sticker spec: one side exactly 512px, other <= 512px (even dims for 4:2:0).
+                // Avoid `pad=...:color=black@0` which forces RGBA/GBR color space in FFmpeg 8 and breaks
+                // VP9 Profile 0 (`zero_bit out of range: 1` -> blank sticker in Telegram).
+                val filters = "scale=w=if(gte(iw\\,ih)\\,$maxSide\\,-2):h=if(gte(iw\\,ih)\\,-2\\,$maxSide):flags=lanczos," +
+                    "fps=$fps,setsar=1,format=$outPixFmt"
                 val maxSecStr = String.format(Locale.US, "%.2f", maxSeconds)
 
                 var lastError = "ffmpeg failed"
@@ -367,10 +393,16 @@ class NekoMediaModule(
                         "-t", maxSecStr,
                         "-vf", filters,
                         "-c:v", "libvpx-vp9",
-                        "-pix_fmt", "yuva420p",
+                        "-profile:v", "0",
+                        "-pix_fmt", outPixFmt,
+                        "-colorspace", "bt709",
+                        "-color_primaries", "bt709",
+                        "-color_trc", "bt709",
+                        "-color_range", "tv",
                         "-b:v", "${bitrateKbps}k",
                         "-auto-alt-ref", "0",
                         "-an",
+                        "-f", "webm",
                         dstFile.absolutePath,
                     )
                     val session = FFmpegKit.executeWithArguments(args)
@@ -382,10 +414,22 @@ class NekoMediaModule(
 
                     val size = dstFile.length()
                     if (size in 1..maxBytes) {
+                        var outW = maxSide
+                        var outH = maxSide
+                        try {
+                            val outInfo = FFprobeKit.getMediaInformation(dstFile.absolutePath).mediaInformation
+                            val vStream = outInfo?.streams?.firstOrNull {
+                                it.type?.equals("video", ignoreCase = true) == true
+                            }
+                            outW = vStream?.width?.toInt() ?: maxSide
+                            outH = vStream?.height?.toInt() ?: maxSide
+                        } catch (_: Throwable) {
+                            // Keep maxSide fallback
+                        }
                         val result = Arguments.createMap().apply {
                             putString("path", dstFile.absolutePath)
-                            putInt("width", maxSide)
-                            putInt("height", maxSide)
+                            putInt("width", outW)
+                            putInt("height", outH)
                             putDouble("bytes", size.toDouble())
                             putInt("qualityOrBitrate", bitrateKbps)
                         }
