@@ -193,6 +193,15 @@ interface FingerprintMeta {
 // Pure Helpers (exported for unit tests)
 // ---------------------------------------------------------------------------
 
+function formatElapsedSec(startMs: number): string {
+  return `${((Date.now() - startMs) / 1000).toFixed(2)}s`;
+}
+
+function formatSizeKb(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return '0 KB';
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
 export function escapeHtml(text: string): string {
   return (text || '')
     .replace(/&/g, '&amp;')
@@ -1951,6 +1960,7 @@ export function createStickerPlugin(): Plugin {
     } = item;
     const store = ctx.engine.stores.stickerIndex;
     const wakeTag = `sticker-kang:${ctx.chatId}:${commandMessage.id}`;
+    const kangStartMs = Date.now();
 
     try {
       await ctx.native.foregroundService.acquireCommandWakeLock(wakeTag, 180_000);
@@ -1963,6 +1973,7 @@ export function createStickerPlugin(): Plugin {
         const classified = classifyMessageMedia(mediaMessage);
         if (!classified) {
           await sendResultFeedback(ctx, commandMessage, '💔', 'Fail');
+          ctx.log('WARNING', `[KANG] Unsupported media (total ${formatElapsedSec(kangStartMs)})`);
           return;
         }
 
@@ -1986,15 +1997,23 @@ export function createStickerPlugin(): Plugin {
             );
           }
           const srcPath = fs.joinPath(dirPath, 'source');
+          const dlStartMs = Date.now();
           const downloaded = await ctx.client.downloadToFile(
             classified.location,
             srcPath,
           );
+          const dlBytes = classified.fileSize ?? (await fs.fileSize(downloaded).catch(() => 0));
+          ctx.log(
+            'INFO',
+            `[KANG] Downloaded ${classified.kind} (${formatSizeKb(dlBytes)} in ${formatElapsedSec(dlStartMs)})`,
+          );
+
           const isVideo = classified.kind === 'video';
           const outPath = fs.joinPath(
             dirPath,
             isVideo ? 'sticker.webm' : 'sticker.webp',
           );
+          const convStartMs = Date.now();
           const converted = isVideo
             ? await ctx.native.media.videoToSticker(downloaded, outPath, {
                 maxSide: STICKER_SIDE,
@@ -2010,6 +2029,18 @@ export function createStickerPlugin(): Plugin {
               });
           const finalPath = converted.path || outPath;
           const bytes = await fs.readBytes(finalPath);
+          const dims =
+            converted.width && converted.height ? `${converted.width}x${converted.height}` : `${STICKER_SIDE}px`;
+          const metric =
+            converted.qualityOrBitrate != null
+              ? isVideo
+                ? ` @ ${converted.qualityOrBitrate}k`
+                : ` q=${converted.qualityOrBitrate}`
+              : '';
+          ctx.log(
+            'INFO',
+            `[KANG] ${isVideo ? 'FFmpeg videoToSticker' : 'Bitmap imageToSticker'} ${dims} (${formatSizeKb(bytes.byteLength)}${metric} in ${formatElapsedSec(convStartMs)})`,
+          );
           source = {
             kind: classified.kind,
             localPath: finalPath,
@@ -2139,8 +2170,16 @@ export function createStickerPlugin(): Plugin {
         // Immediate reaction feedback before post-ack index sync
         if (!added) {
           await sendResultFeedback(ctx, commandMessage, '🤬', 'Duplicate');
+          ctx.log(
+            'INFO',
+            `[KANG] Finished: duplicate already in ${packShortName} (${formatElapsedSec(kangStartMs)})`,
+          );
         } else {
           await sendResultFeedback(ctx, commandMessage, '👍', 'Done');
+          ctx.log(
+            'INFO',
+            `[KANG] Finished: added ${source.isVideo ? 'video' : 'static'} sticker to ${packShortName} in ${formatElapsedSec(kangStartMs)}`,
+          );
         }
 
         // Optional `-s` / `--show` sticker reply
@@ -2885,16 +2924,26 @@ export function createStickerPlugin(): Plugin {
             return;
           }
 
+          const cmdStartMs = Date.now();
+          if (!(await ctx.react('👨‍💻'))) {
+            await ctx.react('👀');
+          }
+
           try {
             if (classified.kind === 'sticker' && classified.sticker) {
               await ctx.client.sendSticker(ctx.chatId, classified.sticker.fileId, {
                 replyTo: reply.id,
               });
-              await ctx.delete();
+              await sendResultFeedback(ctx, ctx.message, '👍', 'Done');
+              ctx.log(
+                'INFO',
+                `[STICKER] .sticker finished: resent sticker in ${formatElapsedSec(cmdStartMs)}`,
+              );
               return;
             }
 
             if (!ctx.native.media.isAvailable) {
+              await sendResultFeedback(ctx, ctx.message, '💔', 'Unavailable');
               await ctx.respond(
                 '❌ Native Android media/FFmpeg bridge is unavailable on this device.',
               );
@@ -2903,15 +2952,23 @@ export function createStickerPlugin(): Plugin {
 
             await withTempDir('nekoub-sticker-', async (dirPath, fs) => {
               const srcPath = fs.joinPath(dirPath, 'source');
+              const dlStartMs = Date.now();
               const downloaded = await ctx.client.downloadToFile(
                 classified.location,
                 srcPath,
               );
+              const dlBytes = classified.fileSize ?? (await fs.fileSize(downloaded).catch(() => 0));
+              ctx.log(
+                'INFO',
+                `[STICKER] .sticker downloaded ${classified.kind} (${formatSizeKb(dlBytes)} in ${formatElapsedSec(dlStartMs)})`,
+              );
+
               const isVideo = classified.kind === 'video';
               const outPath = fs.joinPath(
                 dirPath,
                 isVideo ? 'sticker.webm' : 'sticker.webp',
               );
+              const convStartMs = Date.now();
               const converted = isVideo
                 ? await ctx.native.media.videoToSticker(downloaded, outPath, {
                     maxSide: STICKER_SIDE,
@@ -2926,8 +2983,24 @@ export function createStickerPlugin(): Plugin {
                     qualities: STATIC_QUALITY_LADDER,
                   });
               const bytes = await fs.readBytes(converted.path || outPath);
+              const dims =
+                converted.width && converted.height
+                  ? `${converted.width}x${converted.height}`
+                  : `${STICKER_SIDE}px`;
+              const metric =
+                converted.qualityOrBitrate != null
+                  ? isVideo
+                    ? ` @ ${converted.qualityOrBitrate}k`
+                    : ` q=${converted.qualityOrBitrate}`
+                  : '';
+              ctx.log(
+                'INFO',
+                `[STICKER] .sticker ${isVideo ? 'FFmpeg videoToSticker' : 'Bitmap imageToSticker'} ${dims} (${formatSizeKb(bytes.byteLength)}${metric} in ${formatElapsedSec(convStartMs)})`,
+              );
+
               const fileName = isVideo ? 'sticker.webm' : 'sticker.webp';
               const fileMime = isVideo ? 'video/webm' : 'image/webp';
+              const sendStartMs = Date.now();
               const uploaded = await ctx.client.uploadFile({
                 file: bytes,
                 fileName,
@@ -2943,13 +3016,25 @@ export function createStickerPlugin(): Plugin {
               await ctx.client.sendSticker(ctx.chatId, stickerMedia, {
                 replyTo: reply.id,
               });
+              ctx.log(
+                'INFO',
+                `[STICKER] .sticker uploaded & sent ${fileMime} in ${formatElapsedSec(sendStartMs)}`,
+              );
             });
 
-            await ctx.delete();
+            await sendResultFeedback(ctx, ctx.message, '👍', 'Done');
+            ctx.log(
+              'INFO',
+              `[STICKER] .sticker finished in ${formatElapsedSec(cmdStartMs)}`,
+            );
           } catch (err) {
             const name = err instanceof Error ? err.name : 'Error';
             const msg = err instanceof Error ? err.message : String(err);
-            ctx.log('ERROR', `[STICKER] Standalone sticker failed: ${msg}`);
+            ctx.log(
+              'ERROR',
+              `[STICKER] .sticker failed after ${formatElapsedSec(cmdStartMs)}: ${msg}`,
+            );
+            await ctx.react('💔', ctx.message).catch(() => false);
             await ctx.respond(`Could not create sticker: ${name}: ${msg}`);
           }
         },

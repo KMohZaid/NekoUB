@@ -23,6 +23,8 @@ import type { TelegramClient } from '@mtcute/core/client.js';
 import { thtml } from '@mtcute/html-parser';
 import { md } from '@mtcute/markdown-parser';
 import type {
+  BotCallbackQueryEvent,
+  BotInlineQueryEvent,
   ConnectionState,
   EditMessageParams,
   NekoClient,
@@ -223,6 +225,61 @@ export class MtcuteClientAdapter implements NekoClient {
   onDeleteMessage(listener: (upd: DeleteMessageUpdate) => void): () => void {
     this.raw.onDeleteMessage.add(listener);
     return () => this.raw.onDeleteMessage.remove(listener);
+  }
+
+  onInlineQuery(listener: (event: BotInlineQueryEvent) => void): () => void {
+    const wrapped = (upd: {
+      id: Long;
+      user: { id: number };
+      query: string;
+      offset: string;
+    }) => {
+      listener({
+        queryId: upd.id,
+        userId: upd.user.id,
+        query: upd.query,
+        offset: upd.offset,
+      });
+    };
+    this.raw.onInlineQuery.add(wrapped);
+    return () => this.raw.onInlineQuery.remove(wrapped);
+  }
+
+  onCallbackQuery(listener: (event: BotCallbackQueryEvent) => void): () => void {
+    const wrappedChat = (upd: {
+      id: Long;
+      user: { id: number };
+      dataStr: string | null;
+      chat: { id: number };
+      messageId: number;
+    }) => {
+      listener({
+        queryId: upd.id,
+        userId: upd.user.id,
+        data: upd.dataStr ?? '',
+        chatId: upd.chat.id,
+        messageId: upd.messageId,
+      });
+    };
+    const wrappedInline = (upd: {
+      id: Long;
+      user: { id: number };
+      dataStr: string | null;
+      inlineMessageId: tl.TypeInputBotInlineMessageID;
+    }) => {
+      listener({
+        queryId: upd.id,
+        userId: upd.user.id,
+        data: upd.dataStr ?? '',
+        inlineMessageId: upd.inlineMessageId,
+      });
+    };
+    this.raw.onCallbackQuery.add(wrappedChat);
+    this.raw.onInlineCallbackQuery.add(wrappedInline);
+    return () => {
+      this.raw.onCallbackQuery.remove(wrappedChat);
+      this.raw.onInlineCallbackQuery.remove(wrappedInline);
+    };
   }
 
   onConnectionState(listener: (state: ConnectionState) => void): () => void {

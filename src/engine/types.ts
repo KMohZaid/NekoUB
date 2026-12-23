@@ -198,6 +198,22 @@ export interface StickerSetInput {
   thumb?: UploadFileLike;
 }
 
+export interface BotInlineQueryEvent {
+  queryId: Long;
+  userId: number;
+  query: string;
+  offset: string;
+}
+
+export interface BotCallbackQueryEvent {
+  queryId: Long;
+  userId: number;
+  data: string;
+  inlineMessageId?: tl.TypeInputBotInlineMessageID;
+  chatId?: number;
+  messageId?: number;
+}
+
 export interface NekoClient {
   /** Underlying @mtcute/core TelegramClient for advanced operations. */
   readonly raw: TelegramClient;
@@ -218,6 +234,8 @@ export interface NekoClient {
   onNewMessage(listener: (msg: Message) => void): () => void;
   onEditMessage(listener: (msg: Message) => void): () => void;
   onDeleteMessage(listener: (upd: DeleteMessageUpdate) => void): () => void;
+  onInlineQuery?(listener: (event: BotInlineQueryEvent) => void): () => void;
+  onCallbackQuery?(listener: (event: BotCallbackQueryEvent) => void): () => void;
   onConnectionState(listener: (state: ConnectionState) => void): () => void;
   onError(listener: (err: Error) => void): () => void;
 

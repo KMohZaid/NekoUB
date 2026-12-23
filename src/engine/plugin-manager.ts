@@ -5,6 +5,10 @@ import { OptionParseError, parseOptions } from './option-parser';
 import { createPluginContext } from './plugin-context';
 import type {
   AccessRoute,
+  BotCallbackHandlerDef,
+  BotCallbackQueryEvent,
+  BotInlineHandlerDef,
+  BotInlineQueryEvent,
   CommandDef,
   INekoEngine,
   MessageEventContext,
@@ -35,6 +39,16 @@ interface IndexedListener {
   listener: MessageListenerDef;
 }
 
+interface IndexedBotInline {
+  plugin: Plugin;
+  def: BotInlineHandlerDef;
+}
+
+interface IndexedBotCallback {
+  plugin: Plugin;
+  def: BotCallbackHandlerDef;
+}
+
 /**
  * Manages plugin lifecycle (`onEnable`/`onDisable`), hot reload, per-plugin
  * UI toggles, command indexing, access-controlled dispatch, and message listeners.
@@ -44,6 +58,8 @@ export class PluginManager {
   private readonly commandIndex = new Map<string, IndexedCommand>();
   private readonly canonicalCommands: IndexedCommand[] = [];
   private readonly activeListeners: IndexedListener[] = [];
+  private readonly activeBotInlines: IndexedBotInline[] = [];
+  private readonly activeBotCallbacks: IndexedBotCallback[] = [];
 
   constructor(
     private readonly engine: INekoEngine,
@@ -224,6 +240,85 @@ export class PluginManager {
     await this.dispatchListeners(message, edited, isOwnerMsg, senderId, client, botClient, config);
 
     return dispatchedCommand;
+  }
+
+  /**
+   * Dispatch an incoming inline query received by the optional Assistant Bot.
+   */
+  async handleBotInlineQuery(
+    botClient: NekoClient,
+    userClient: NekoClient,
+    event: BotInlineQueryEvent,
+  ): Promise<void> {
+    const trimmed = event.query.trim();
+    const ownerId = userClient.selfId;
+
+    for (const { plugin, def } of this.activeBotInlines) {
+      if (def.prefix && !trimmed.toLowerCase().startsWith(def.prefix.toLowerCase())) {
+        continue;
+      }
+      if (!def.public && ownerId !== null && event.userId !== ownerId) {
+        continue;
+      }
+      try {
+        await def.handler({
+          botClient,
+          userClient,
+          engine: this.engine,
+          queryId: event.queryId,
+          userId: event.userId,
+          query: event.query,
+          offset: event.offset,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.engine.log(
+          'ERROR',
+          `plugins.${plugin.id}`,
+          `Bot inline handler "${def.id}" failed: ${msg}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Dispatch an incoming chat or inline callback query received by the optional Assistant Bot.
+   */
+  async handleBotCallbackQuery(
+    botClient: NekoClient,
+    userClient: NekoClient,
+    event: BotCallbackQueryEvent,
+  ): Promise<void> {
+    const ownerId = userClient.selfId;
+
+    for (const { plugin, def } of this.activeBotCallbacks) {
+      if (def.prefix && !event.data.startsWith(def.prefix)) {
+        continue;
+      }
+      if (!def.public && ownerId !== null && event.userId !== ownerId) {
+        continue;
+      }
+      try {
+        await def.handler({
+          botClient,
+          userClient,
+          engine: this.engine,
+          queryId: event.queryId,
+          userId: event.userId,
+          data: event.data,
+          inlineMessageId: event.inlineMessageId,
+          chatId: event.chatId,
+          messageId: event.messageId,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.engine.log(
+          'ERROR',
+          `plugins.${plugin.id}`,
+          `Bot callback handler "${def.id}" failed: ${msg}`,
+        );
+      }
+    }
   }
 
   private async tryDispatchCommand(
@@ -462,6 +557,8 @@ export class PluginManager {
     this.commandIndex.clear();
     this.canonicalCommands.length = 0;
     this.activeListeners.length = 0;
+    this.activeBotInlines.length = 0;
+    this.activeBotCallbacks.length = 0;
 
     for (const entry of this.entries.values()) {
       if (entry.status !== 'loaded') continue;
@@ -481,6 +578,14 @@ export class PluginManager {
 
       for (const listener of plugin.messageListeners ?? []) {
         this.activeListeners.push({ plugin, listener });
+      }
+
+      for (const def of plugin.botInlineQueries ?? []) {
+        this.activeBotInlines.push({ plugin, def });
+      }
+
+      for (const def of plugin.botCallbacks ?? []) {
+        this.activeBotCallbacks.push({ plugin, def });
       }
     }
   }

@@ -202,7 +202,41 @@ export class NekoEngine implements INekoEngine {
             await botRes.client.connect();
             this.assistantBotClient = botRes.client;
             this.botTriggerExit = botRes.triggerExit ?? null;
-            this.log('INFO', 'engine', 'Assistant bot client connected');
+
+            const userClientRef = this.userClient;
+            if (typeof botRes.client.onInlineQuery === 'function') {
+              this.clientUnsubscribers.push(
+                botRes.client.onInlineQuery((event) => {
+                  if (!this.assistantBotClient || !userClientRef) return;
+                  void this.pluginManager.handleBotInlineQuery(
+                    this.assistantBotClient,
+                    userClientRef,
+                    event,
+                  );
+                }),
+              );
+            }
+            if (typeof botRes.client.onCallbackQuery === 'function') {
+              this.clientUnsubscribers.push(
+                botRes.client.onCallbackQuery((event) => {
+                  if (!this.assistantBotClient || !userClientRef) return;
+                  void this.pluginManager.handleBotCallbackQuery(
+                    this.assistantBotClient,
+                    userClientRef,
+                    event,
+                  );
+                }),
+              );
+            }
+
+            const botMe = await botRes.client.getMe().catch(() => null);
+            this.log(
+              'INFO',
+              'engine',
+              botMe?.username
+                ? `Assistant bot @${botMe.username} connected (inline & callback listeners active)`
+                : 'Assistant bot client connected (inline & callback listeners active)',
+            );
           }
         } catch (botErr) {
           const msg = botErr instanceof Error ? botErr.message : String(botErr);
