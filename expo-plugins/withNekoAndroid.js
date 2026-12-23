@@ -116,6 +116,8 @@ function withNekoGradleProperties(config) {
     setGradleProperty(props, 'org.gradle.workers.max', '3');
     setGradleProperty(props, 'reactNativeArchitectures', 'arm64-v8a');
     setGradleProperty(props, 'android.ndkVersion', NDK_VERSION);
+    setGradleProperty(props, 'expo.useLegacyPackaging', 'true');
+    setGradleProperty(props, 'android.enableBundleCompression', 'true');
 
     const existingPickFirsts = props.find(
       (p) => p.type === 'property' && p.key === 'android.packagingOptions.pickFirsts',
