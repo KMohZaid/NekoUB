@@ -1,0 +1,293 @@
+name: Android Release Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional version name override (e.g. 2.2.0). Leave empty to use app.json.'
+        required: false
+        default: ''
+        type: string
+      version_code:
+        description: 'Optional Android versionCode override (e.g. 20200). Leave empty to use app.json.'
+        required: false
+        default: ''
+        type: string
+      release_notes:
+        description: 'Optional custom release notes (Markdown). Leave empty to extract from CHANGELOG.md.'
+        required: false
+        default: ''
+        type: string
+      publish_github_release:
+        description: 'Publish GitHub Release with signed APK attached'
+        required: false
+        default: false
+        type: boolean
+      publish_telegram:
+        description: 'Send rich release announcement & APK to Telegram via Bot API'
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: 'Mark release as pre-release'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build Signed ARM64 APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Python 3.12 (for Chaquopy)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools 36 & NDK 27.3.13750724
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.3.13750724"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Typecheck & Unit Tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Resolve version metadata
+        id: meta
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          node - <<'JS'
+          const fs = require('fs');
+          const appJson = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+          const pkgJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+
+          const versionName = (process.env.INPUT_VERSION_NAME || '').trim() || appJson.expo.version;
+          const rawCode = (process.env.INPUT_VERSION_CODE || '').trim();
+          const versionCode = rawCode ? Number.parseInt(rawCode, 10) : appJson.expo.android.versionCode;
+
+          if (!versionName) throw new Error('Could not resolve versionName');
+          if (!Number.isInteger(versionCode) || versionCode <= 0) {
+            throw new Error(`Invalid versionCode: ${rawCode}`);
+          }
+
+          if (appJson.expo.version !== versionName || appJson.expo.android.versionCode !== versionCode) {
+            appJson.expo.version = versionName;
+            appJson.expo.android.versionCode = versionCode;
+            fs.writeFileSync('app.json', JSON.stringify(appJson, null, 2) + '\n');
+          }
+          if (pkgJson.version !== versionName) {
+            pkgJson.version = versionName;
+            fs.writeFileSync('package.json', JSON.stringify(pkgJson, null, 2) + '\n');
+          }
+
+          const out = process.env.GITHUB_OUTPUT;
+          fs.appendFileSync(out, `version_name=${versionName}\n`);
+          fs.appendFileSync(out, `version_code=${versionCode}\n`);
+          fs.appendFileSync(out, `tag=v${versionName}\n`);
+          fs.appendFileSync(out, `apk_name=NekoUB-v${versionName}-arm64-release.apk\n`);
+          console.log(`Resolved version: v${versionName} (${versionCode})`);
+          JS
+
+      - name: Decode & verify Android release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASS:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ]; then
+            echo "::error::Missing ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASS, or ANDROID_KEY_ALIAS secret."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nekoub-release.keystore"
+          keytool -list -keystore "$RUNNER_TEMP/nekoub-release.keystore" \
+            -storepass "$ANDROID_KEYSTORE_PASS" \
+            -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          echo "Keystore verified cleanly for alias '$ANDROID_KEY_ALIAS'."
+
+      - name: Expo Prebuild (Android)
+        env:
+          CI: '1'
+          NEKOUB_LOCKED_PLUGIN_PASSPHRASE: ${{ secrets.NEKOUB_LOCKED_PLUGIN_PASSPHRASE }}
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build Signed ARM64 Release APK
+        env:
+          CI: '1'
+          NEKOUB_LOCKED_PLUGIN_PASSPHRASE: ${{ secrets.NEKOUB_LOCKED_PLUGIN_PASSPHRASE }}
+          NEKOUB_KEYSTORE_PATH: ${{ runner.temp }}/nekoub-release.keystore
+          NEKOUB_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          NEKOUB_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NEKOUB_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS || secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          export CHAQUOPY_BUILD_PYTHON="$(which python3)"
+          echo "Using Chaquopy buildPython: $CHAQUOPY_BUILD_PYTHON ($($CHAQUOPY_BUILD_PYTHON --version))"
+          cd android
+          ./gradlew assembleRelease --no-daemon \
+            -PreactNativeArchitectures=arm64-v8a \
+            -Pandroid.ndkVersion=27.3.13750724
+
+      - name: Verify APK signature, alignment & hashes
+        id: verify
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APK_PATH="dist/${{ steps.meta.outputs.apk_name }}"
+          cp -f android/app/build/outputs/apk/release/app-release.apk "$APK_PATH"
+
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          ZIPALIGN="$ANDROID_HOME/build-tools/36.0.0/zipalign"
+
+          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
+          echo "$VERIFY_OUT"
+          "$ZIPALIGN" -c -v 4 "$APK_PATH" | tail -n 3
+
+          APK_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          CERT_SHA256="$(echo "$VERIFY_OUT" | grep -m1 'Signer #1 certificate SHA-256 digest:' | awk '{print $NF}')"
+          APK_SIZE_BYTES="$(stat -c '%s' "$APK_PATH")"
+
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
+          echo "apk_size_bytes=$APK_SIZE_BYTES" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK_PATH"
+
+      - name: Upload signed APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NekoUB-v${{ steps.meta.outputs.version_name }}-arm64-release
+          path: ${{ steps.verify.outputs.apk_path }}
+          retention-days: 30
+
+      - name: Prepare release notes & diff link
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          PREV_TAG="$(gh release list --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null || true)"
+          COMPARE_URL=""
+          if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TAG" ]; then
+            COMPARE_URL="https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${TAG}"
+          fi
+
+          if [ -n "${CUSTOM_NOTES:-}" ]; then
+            printf '%s\n' "$CUSTOM_NOTES" > "$RUNNER_TEMP/changelog_body.md"
+          else
+            node scripts/extract-changelog.mjs --version "${{ steps.meta.outputs.version_name }}" --format markdown > "$RUNNER_TEMP/changelog_body.md"
+          fi
+
+          {
+            echo "## What's New in NekoUB v${{ steps.meta.outputs.version_name }}"
+            echo ""
+            cat "$RUNNER_TEMP/changelog_body.md"
+            echo ""
+            echo "---"
+            echo "### Build & Verification"
+            echo "- **Package ID:** \`dev.kmohzaid.nekoub\`"
+            echo "- **Version:** \`v${{ steps.meta.outputs.version_name }}\` (\`versionCode: ${{ steps.meta.outputs.version_code }}\`)"
+            echo "- **Architecture:** \`arm64-v8a\`"
+            echo "- **APK SHA-256:** \`${{ steps.verify.outputs.apk_sha256 }}\`"
+            echo "- **Signing Certificate SHA-256:** \`${{ steps.verify.outputs.cert_sha256 }}\`"
+            if [ -n "$COMPARE_URL" ]; then
+              echo "- **Full Diff:** ${COMPARE_URL}"
+            fi
+          } > "$RUNNER_TEMP/release_body.md"
+
+          echo "compare_url=$COMPARE_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        id: gh_release
+        if: ${{ inputs.publish_github_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          TITLE="NekoUB v${{ steps.meta.outputs.version_name }}"
+          APK="${{ steps.verify.outputs.apk_path }}"
+          EXTRA_FLAGS=()
+          if [ "${{ inputs.prerelease }}" = "true" ]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md"
+            gh release upload "$TAG" --clobber "$APK"
+          else
+            gh release create "$TAG" \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/release_body.md" \
+              "${EXTRA_FLAGS[@]}" \
+              "$APK"
+          fi
+
+          RELEASE_URL="$(gh release view "$TAG" --json url -q '.url')"
+          echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+          echo "Published GitHub Release: $RELEASE_URL"
+
+      - name: Send Rich Telegram Release Announcement & APK
+        if: ${{ inputs.publish_telegram == true }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          APK_PATH: ${{ steps.verify.outputs.apk_path }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          APK_SHA256: ${{ steps.verify.outputs.apk_sha256 }}
+          CERT_SHA256: ${{ steps.verify.outputs.cert_sha256 }}
+          RELEASE_URL: ${{ steps.gh_release.outputs.release_url }}
+          COMPARE_URL: ${{ steps.notes.outputs.compare_url }}
+          REPO_URL: https://github.com/${{ github.repository }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          export RELEASE_NOTES="$(cat "$RUNNER_TEMP/changelog_body.md")"
+          node scripts/send-telegram-release.mjs

@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to **NekoUB (Android)** are documented in this file.
+
+## [2.2.0] - 2026-12-24
+- Official GitHub Actions release build signed with the standard release keystore (`CN=Chika`)
+- Added manual GitHub Actions Android release pipeline with optional GitHub Release & rich Telegram release announcements
+- Passphrase-locked `spam` plugin (SHA-256 hash baked at build time from secret, never stored in plaintext)
+- Default-disabled opt-in plugins (`automessages`, `sangmata`, `sudo_and_share`, `spam`, `todoist`, `web`, `demo`)
+- Added `Needs Config` badges & required-field validation for AI Chat, Web Search, and Todoist
+- Auto-hiding Optional Permissions rows on Home & Settings once granted
+- Inline plugin configuration inside scrollable plugin modals + new `.kang` toggles (`-s` always send, ignore duplicates)
+- Hidden Access tab by default (10s hold-to-enable with progress bar) + 5s hold-to-confirm for Settings JSON export & Session String unlock
+- Embedded Python 3.12 (Chaquopy) for `.eval`, direct native TCP MTProto transport, Recents-swipe survival, and fixed VP9 video stickers
+
+## [2.1.3] - 2026-12-24
+- Locked `spam` plugin behind a build-time SHA-256 passphrase gate (UI + engine enforcement)
+
+## [2.1.2] - 2026-12-24
+- Disabled `automessages`, `sangmata`, `sudo_and_share`, `spam`, `todoist`, and `web` by default
+- Added `Needs Config` badge and required API key validation for Web Search & Todoist
+- Auto-hide granted Optional Permissions on Home Background Health and Settings
+
+## [2.1.1] - 2026-12-24
+- Display Client Display Name in `.alive` footer
+- Added Configure icon button on configurable plugin cards
+- Marked AI Chat as `Needs Config` when no AI provider is configured
+
+## [2.1.0] - 2026-12-24
+- Migrated Android package ID to `dev.kmohzaid.nekoub`
+- Moved plugin settings into scrollable Plugins modal + added `.kang` toggles
+- Defaulted parse mode to HTML, hid Access tab behind 10s hold, and gated Export Settings & Session String behind 5s hold
+- Added Logs privacy warning and developer attribution (`Zaidu` / `@SaudagarAli`)

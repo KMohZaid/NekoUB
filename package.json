@@ -1,6 +1,6 @@
 {
   "name": "nekoub",
-  "version": "2.1.3",
+  "version": "2.2.0",
   "private": true,
   "main": "index.js",
   "scripts": {

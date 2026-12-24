@@ -329,7 +329,7 @@ export function SettingsScreen(): React.JSX.Element {
 
   const profile = snapshot.account ?? config.accountProfile;
   const activePreset = getPresetOption(config.presetId);
-  const appVersion = Constants.expoConfig?.version ?? '2.1.3';
+  const appVersion = Constants.expoConfig?.version ?? '2.2.0';
 
   const pendingPermissions = useMemo(() => {
     const items: Array<{
