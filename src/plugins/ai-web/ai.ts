@@ -1278,6 +1278,11 @@ export const aiPlugin: Plugin = {
   displayName: 'AI Chat',
   category: 'AI & Tools',
   description: 'Chat with the configured AI model and search the web.',
+  disabledReason(config) {
+    return config.aiProviders.length > 0
+      ? null
+      : 'Add at least one AI provider in Plugin Configuration';
+  },
   commands: [
     {
       trigger: 'ai',

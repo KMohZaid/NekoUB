@@ -39,7 +39,7 @@ import {
 } from '../constants/presets';
 import { useEngine } from '../context/EngineContext';
 import { Button, ModalSheet, StatusPill, type BadgeTone } from '../components';
-import { PluginConfigPanel } from '../components/PluginConfigPanel';
+import { hasInlinePluginConfig, PluginConfigPanel } from '../components/PluginConfigPanel';
 import { colors, fontMono, haptic, radii, spacing, typography } from '../theme';
 
 interface PluginsScreenProps {
@@ -192,6 +192,7 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
       const accent = getCategoryAccent(item.category);
       const statusBadge = getStatusBadge(item.status);
       const busy = Boolean(togglingIds[item.id]);
+      const configurable = hasInlinePluginConfig(item.id);
 
       return (
         <Pressable
@@ -219,6 +220,20 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
                 {item.category} • {item.commandCount} cmd{item.commandCount === 1 ? '' : 's'}
               </Text>
             </View>
+            {configurable ? (
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  haptic.light();
+                  setSelectedPluginId(item.id);
+                }}
+                hitSlop={6}
+                style={styles.configIconBtn}
+                accessibilityLabel={`Configure ${item.displayName}`}
+              >
+                <Settings2 size={15} color={colors.lavender} />
+              </Pressable>
+            ) : null}
             <Switch
               value={item.enabled}
               disabled={busy}
@@ -639,6 +654,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+  },
+  configIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radii.md,
+    backgroundColor: colors.lavenderSoft,
+    borderWidth: 1,
+    borderColor: colors.lavenderBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pluginIconWrap: {
     width: 40,
