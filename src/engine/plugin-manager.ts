@@ -84,6 +84,9 @@ export class PluginManager {
   }
 
   isPluginConfiguredEnabled(plugin: Plugin, config: NekoConfig): boolean {
+    if (plugin.locked && !config.unlockedPlugins?.[plugin.id]) {
+      return false;
+    }
     const explicit = config.enabledPlugins[plugin.id];
     if (typeof explicit === 'boolean') return explicit;
     return plugin.defaultEnabled ?? true;
@@ -163,17 +166,21 @@ export class PluginManager {
   }
 
   getRuntimeInfos(config: NekoConfig): PluginRuntimeInfo[] {
-    return Array.from(this.entries.values()).map((entry) => ({
-      id: entry.plugin.id,
-      displayName: entry.plugin.displayName ?? entry.plugin.id,
-      category: entry.plugin.category,
-      description: entry.plugin.description,
-      enabled: this.isPluginConfiguredEnabled(entry.plugin, config),
-      status: entry.status,
-      note: entry.note,
-      commandCount: entry.plugin.commands.length,
-      triggers: entry.plugin.commands.map((c) => c.trigger),
-    }));
+    return Array.from(this.entries.values()).map((entry) => {
+      const locked = Boolean(entry.plugin.locked && !config.unlockedPlugins?.[entry.plugin.id]);
+      return {
+        id: entry.plugin.id,
+        displayName: entry.plugin.displayName ?? entry.plugin.id,
+        category: entry.plugin.category,
+        description: entry.plugin.description,
+        enabled: locked ? false : this.isPluginConfiguredEnabled(entry.plugin, config),
+        locked,
+        status: locked ? 'disabled' : entry.status,
+        note: locked ? 'Locked — passphrase required to unlock' : entry.note,
+        commandCount: entry.plugin.commands.length,
+        triggers: entry.plugin.commands.map((c) => c.trigger),
+      };
+    });
   }
 
   getAllCommands(): ReadonlyArray<IndexedCommand> {

@@ -10,12 +10,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Constants from 'expo-constants';
 import {
   Bot,
   CheckSquare,
   Clock,
   Compass,
   FlaskConical,
+  Lock,
   Mic,
   PartyPopper,
   RefreshCw,
@@ -25,6 +27,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react-native';
+import { verifyPluginPassphrase } from '../../engine/plugin-lock';
 import type {
   CommandDef,
   PluginCategory,
@@ -38,7 +41,7 @@ import {
   type SettingsSectionId,
 } from '../constants/presets';
 import { useEngine } from '../context/EngineContext';
-import { Button, ModalSheet, StatusPill, type BadgeTone } from '../components';
+import { Button, FieldInput, ModalSheet, StatusPill, type BadgeTone } from '../components';
 import { hasInlinePluginConfig, PluginConfigPanel } from '../components/PluginConfigPanel';
 import { colors, fontMono, haptic, radii, spacing, typography } from '../theme';
 
@@ -104,12 +107,22 @@ function getStatusBadge(status: PluginStatus): { label: string; tone: BadgeTone 
 }
 
 export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React.JSX.Element {
-  const { engine, snapshot, config, setPluginEnabled, reloadPlugins } = useEngine();
+  const { engine, snapshot, config, setPluginEnabled, updateConfig, reloadPlugins } = useEngine();
   const [search, setSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState<PluginFilterTab>('All');
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
   const [togglingIds, setTogglingIds] = useState<Record<string, boolean>>({});
   const [reloading, setReloading] = useState(false);
+
+  // Passphrase unlock modal for locked plugins (e.g. spam)
+  const [unlockTarget, setUnlockTarget] = useState<PluginRuntimeInfo | null>(null);
+  const [passphraseInput, setPassphraseInput] = useState('');
+  const [passphraseError, setPassphraseError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
+
+  const expectedPassphraseHash =
+    (Constants.expoConfig?.extra as { lockedPluginPassphraseHash?: string } | undefined)
+      ?.lockedPluginPassphraseHash ?? '';
 
   const primaryPrefix = config.cmdPrefix?.[0] || '.';
 
@@ -160,8 +173,57 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
       .map((entry) => entry.command);
   }, [engine, selectedPluginId, snapshot.loadedPluginCount, snapshot.commandCount]);
 
+  const openUnlockModal = useCallback((plugin: PluginRuntimeInfo) => {
+    setUnlockTarget(plugin);
+    setPassphraseInput('');
+    setPassphraseError(null);
+  }, []);
+
+  const handleConfirmUnlock = async () => {
+    if (!unlockTarget) return;
+    if (!expectedPassphraseHash) {
+      setPassphraseError('This build does not have an unlock passphrase configured.');
+      haptic.error();
+      return;
+    }
+    if (!passphraseInput.trim()) {
+      setPassphraseError('Enter the unlock passphrase.');
+      haptic.warning();
+      return;
+    }
+    if (!verifyPluginPassphrase(passphraseInput, expectedPassphraseHash)) {
+      setPassphraseError('Incorrect passphrase.');
+      haptic.error();
+      return;
+    }
+
+    setUnlocking(true);
+    try {
+      const targetId = unlockTarget.id;
+      await updateConfig({
+        unlockedPlugins: {
+          ...(config.unlockedPlugins ?? {}),
+          [targetId]: true,
+        },
+      });
+      await setPluginEnabled(targetId, true);
+      haptic.success();
+      setUnlockTarget(null);
+      setPassphraseInput('');
+      setPassphraseError(null);
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
   const handleToggle = useCallback(
     async (pluginId: string, next: boolean) => {
+      const info = plugins.find((p) => p.id === pluginId);
+      if (next && info?.locked) {
+        haptic.warning();
+        openUnlockModal(info);
+        return;
+      }
       haptic.selection();
       setTogglingIds((prev) => ({ ...prev, [pluginId]: true }));
       try {
@@ -174,7 +236,7 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
         });
       }
     },
-    [setPluginEnabled],
+    [openUnlockModal, plugins, setPluginEnabled],
   );
 
   const handleReloadAll = async () => {
@@ -214,13 +276,30 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
                 <Text style={styles.pluginName} numberOfLines={1}>
                   {item.displayName}
                 </Text>
-                <StatusPill label={statusBadge.label} tone={statusBadge.tone} compact />
+                {item.locked ? (
+                  <StatusPill label="Locked" tone="coral" compact />
+                ) : (
+                  <StatusPill label={statusBadge.label} tone={statusBadge.tone} compact />
+                )}
               </View>
               <Text style={styles.pluginCategory}>
                 {item.category} • {item.commandCount} cmd{item.commandCount === 1 ? '' : 's'}
               </Text>
             </View>
-            {configurable ? (
+            {item.locked ? (
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  haptic.warning();
+                  openUnlockModal(item);
+                }}
+                hitSlop={6}
+                style={styles.lockIconBtn}
+                accessibilityLabel={`Unlock ${item.displayName}`}
+              >
+                <Lock size={15} color={colors.coral} />
+              </Pressable>
+            ) : configurable ? (
               <Pressable
                 onPress={(e) => {
                   e.stopPropagation();
@@ -542,15 +621,71 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
               <Text style={typography.caption}>This plugin registers background listeners only.</Text>
             )}
 
-            <PluginConfigPanel
-              pluginId={selectedPlugin.id}
-              onOpenSettingsSection={(sec) => {
-                setSelectedPluginId(null);
-                onConfigureSection(sec);
-              }}
-            />
+            {selectedPlugin.locked ? (
+              <View style={styles.lockedBanner}>
+                <Lock size={15} color={colors.coral} />
+                <Text style={styles.lockedBannerText}>
+                  This plugin is locked to prevent abuse. Enter the passphrase to unlock and enable it.
+                </Text>
+                <Button
+                  label="Unlock"
+                  variant="danger"
+                  compact
+                  onPress={() => {
+                    const target = selectedPlugin;
+                    setSelectedPluginId(null);
+                    openUnlockModal(target);
+                  }}
+                />
+              </View>
+            ) : (
+              <PluginConfigPanel
+                pluginId={selectedPlugin.id}
+                onOpenSettingsSection={(sec) => {
+                  setSelectedPluginId(null);
+                  onConfigureSection(sec);
+                }}
+              />
+            )}
           </View>
         ) : null}
+      </ModalSheet>
+
+      {/* Passphrase Unlock Modal */}
+      <ModalSheet
+        visible={Boolean(unlockTarget)}
+        title={`Unlock ${unlockTarget?.displayName ?? 'Plugin'}`}
+        subtitle="Restricted plugin — passphrase required"
+        onClose={() => setUnlockTarget(null)}
+        footer={
+          <Button
+            label="Unlock & Enable"
+            variant="primary"
+            loading={unlocking}
+            icon={<Lock size={14} color={colors.textInverse} />}
+            onPress={handleConfirmUnlock}
+            fullWidth
+          />
+        }
+      >
+        <Text style={styles.unlockDesc}>
+          This plugin is locked to prevent spam or abuse. Enter the passphrase provided by the developer to unlock it on this device.
+        </Text>
+        <FieldInput
+          label="Unlock Passphrase"
+          value={passphraseInput}
+          onChangeText={(v) => {
+            setPassphraseInput(v);
+            if (passphraseError) setPassphraseError(null);
+          }}
+          placeholder="Enter passphrase..."
+          error={passphraseError}
+          secret
+          mono
+          autoCapitalize="none"
+          autoCorrect={false}
+          containerStyle={{ marginBottom: 0 }}
+        />
       </ModalSheet>
     </SafeAreaView>
   );
@@ -664,6 +799,38 @@ const styles = StyleSheet.create({
     borderColor: colors.lavenderBorder,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  lockIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radii.md,
+    backgroundColor: colors.coralSoft,
+    borderWidth: 1,
+    borderColor: colors.coralBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lockedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.coralSoft,
+    borderWidth: 1,
+    borderColor: colors.coralBorder,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    marginTop: spacing.lg,
+  },
+  lockedBannerText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.textPrimary,
+  },
+  unlockDesc: {
+    ...typography.caption,
+    lineHeight: 18,
+    marginBottom: spacing.md,
   },
   pluginIconWrap: {
     width: 40,

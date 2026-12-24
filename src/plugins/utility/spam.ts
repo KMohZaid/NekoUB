@@ -144,6 +144,10 @@ export const spamPlugin: Plugin = {
   category: 'Fun / Spam',
   description: 'Send repeated messages with delay, auto-delete, and count controls.',
   defaultEnabled: false,
+  locked: true,
+  disabledReason(config) {
+    return config.unlockedPlugins?.spam ? null : 'Locked — passphrase required to unlock';
+  },
   onDisable() {
     stopAllSpams();
   },

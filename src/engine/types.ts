@@ -416,6 +416,8 @@ export interface NekoConfig {
 
   // --- Per-Plugin Toggles ---
   enabledPlugins: Record<string, boolean>;
+  /** Passphrase-unlocked restricted plugins (e.g. spam). Not imported from JSON backups. */
+  unlockedPlugins: Record<string, boolean>;
 
   // --- AI (.ai / .ask) ---
   aiProviders: AiProviderConfig[];
@@ -491,6 +493,7 @@ export const DEFAULT_NEKO_CONFIG: NekoConfig = {
     todoist: false,
     web: false,
   },
+  unlockedPlugins: {},
 
   aiProviders: [],
   aiSystemPrompt: 'You are a helpful, concise assistant.',
@@ -692,6 +695,8 @@ export interface Plugin {
   readonly description: string;
   /** Whether enabled by default when absent from `config.enabledPlugins` (default: true). */
   readonly defaultEnabled?: boolean;
+  /** Whether the plugin is passphrase-locked until unlocked in `config.unlockedPlugins`. */
+  readonly locked?: boolean;
   readonly commands: readonly CommandDef[];
   readonly messageListeners?: readonly MessageListenerDef[];
   readonly botCallbacks?: readonly BotCallbackHandlerDef[];
@@ -711,6 +716,7 @@ export interface PluginRuntimeInfo {
   category: PluginCategory;
   description: string;
   enabled: boolean;
+  locked?: boolean;
   status: PluginStatus;
   note: string | null;
   commandCount: number;
