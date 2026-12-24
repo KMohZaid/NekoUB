@@ -2,6 +2,13 @@
 
 All notable changes to **NekoUB (Android)** are documented in this file.
 
+## [2.2.1] - 2026-12-24
+- Added in-app auto-updater powered by the `release-metadata` branch (`latest.json` via GitHub Raw) with ABI-matched APK selection
+- Added Update Available card on the Home screen (between Start/Stop and Background Health) with live download progress bar, SHA-256 verification, View Changelog modal, and Android FileProvider installer intent
+- Automatic cleanup of downloaded update APKs once the installed version matches or exceeds them, and direct install reuse if already downloaded
+- Configurable startup-only update check frequency in Settings (`1h`, `6h`, `12h` default, `24h`) with local caching and manual Check Now button
+- Release workflow now automatically publishes `latest.json` to the dedicated `release-metadata` orphan branch on every GitHub Release
+
 ## [2.2.0] - 2026-12-24
 - Official GitHub Actions release build signed with the standard release keystore (`CN=Chika`)
 - Added manual GitHub Actions Android release pipeline with optional GitHub Release & rich Telegram release announcements

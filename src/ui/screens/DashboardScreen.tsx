@@ -12,10 +12,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Activity,
   AlertTriangle,
+  ArrowDownToLine,
   BatteryCharging,
   Bell,
   Clock,
   Cpu,
+  FileText,
   FolderOpen,
   Image as ImageIcon,
   Layers,
@@ -30,11 +32,19 @@ import {
   Square,
   Sticker,
   Terminal,
+  X,
   Zap,
 } from 'lucide-react-native';
 import type { EngineState, LogLevel } from '../../engine/types';
 import { useEngine } from '../context/EngineContext';
-import { Button, Card, SectionHeader, StatusPill, type BadgeTone } from '../components';
+import {
+  Button,
+  Card,
+  ModalSheet,
+  SectionHeader,
+  StatusPill,
+  type BadgeTone,
+} from '../components';
 import {
   colors,
   fontMono,
@@ -95,6 +105,7 @@ export function DashboardScreen({
     logs,
     stats,
     permissions,
+    appUpdate,
     startEngine,
     stopEngine,
     reconnectEngine,
@@ -104,11 +115,15 @@ export function DashboardScreen({
     requestAllFilesAccess,
     requestMediaPermissions,
     requestNotificationsPermission,
+    downloadAndInstallUpdate,
+    cancelUpdateDownload,
+    installDownloadedUpdate,
   } = useEngine();
 
   const [toggling, setToggling] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const [liveUptimeMs, setLiveUptimeMs] = useState(snapshot.uptimeMs);
 
   // Tick live uptime smoothly every 1s only while running
@@ -300,6 +315,139 @@ export function DashboardScreen({
             </View>
           ) : null}
         </Card>
+
+        {/* In-App Update Card (shown between Start/Stop Hero and Background Health) */}
+        {appUpdate.availableManifest && appUpdate.selectedApk ? (
+          <Card accent="sakura" style={styles.updateCard}>
+            <View style={styles.updateHeaderRow}>
+              <View style={styles.updateIconBox}>
+                <ArrowDownToLine size={18} color={colors.sakura} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={styles.updateTitleRow}>
+                  <Text style={styles.updateTitle}>
+                    Update Available
+                  </Text>
+                  <StatusPill
+                    label={`v${appUpdate.availableManifest.versionName}`}
+                    tone="sakura"
+                    compact
+                  />
+                </View>
+                <Text style={styles.updateSubtitle}>
+                  {appUpdate.installedVersionName
+                    ? `Installed v${appUpdate.installedVersionName} → v${appUpdate.availableManifest.versionName}`
+                    : `New release v${appUpdate.availableManifest.versionName} is ready`}
+                  {appUpdate.selectedApk.asset.sizeBytes
+                    ? `  •  ${(appUpdate.selectedApk.asset.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                    : ''}
+                </Text>
+              </View>
+            </View>
+
+            {appUpdate.downloading && appUpdate.downloadProgress ? (
+              <View style={styles.updateProgressWrap}>
+                <View style={styles.updateProgressMeta}>
+                  <Text style={styles.updateProgressLabel}>
+                    Downloading APK...
+                    {appUpdate.downloadProgress.progress >= 0
+                      ? ` ${Math.round(appUpdate.downloadProgress.progress * 100)}%`
+                      : ''}
+                  </Text>
+                  <Text style={styles.updateProgressBytes}>
+                    {(appUpdate.downloadProgress.bytesWritten / (1024 * 1024)).toFixed(1)}
+                    {appUpdate.downloadProgress.totalBytes > 0
+                      ? ` / ${(appUpdate.downloadProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB`
+                      : ' MB'}
+                  </Text>
+                </View>
+                <View style={styles.updateProgressTrack}>
+                  <View
+                    style={[
+                      styles.updateProgressFill,
+                      {
+                        width: `${
+                          appUpdate.downloadProgress.progress >= 0
+                            ? Math.max(4, Math.min(100, Math.round(appUpdate.downloadProgress.progress * 100)))
+                            : 35
+                        }%`,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            ) : null}
+
+            {appUpdate.needsInstallPermission ? (
+              <View style={styles.updateHintBox}>
+                <AlertTriangle size={14} color={colors.amber} />
+                <Text style={styles.updateHintText}>
+                  Allow "Install unknown apps" for NekoUB in Android settings, then tap Install Update.
+                </Text>
+              </View>
+            ) : null}
+
+            {appUpdate.error ? (
+              <View style={styles.errorBox}>
+                <AlertTriangle size={14} color={colors.coral} />
+                <Text style={styles.errorBoxText}>{appUpdate.error}</Text>
+              </View>
+            ) : null}
+
+            <View style={styles.updateActionsRow}>
+              <Button
+                label="View Changelog"
+                variant="secondary"
+                compact
+                icon={<FileText size={14} color={colors.lavender} />}
+                onPress={() => {
+                  haptic.light();
+                  setChangelogOpen(true);
+                }}
+                style={{ flex: 1 }}
+              />
+              {appUpdate.downloading ? (
+                <Button
+                  label="Cancel"
+                  variant="danger"
+                  compact
+                  icon={<X size={14} color={colors.coral} />}
+                  onPress={() => {
+                    haptic.medium();
+                    void cancelUpdateDownload();
+                  }}
+                  style={{ flex: 1 }}
+                />
+              ) : appUpdate.downloadedPath &&
+                appUpdate.downloadedVersionCode === appUpdate.availableManifest.versionCode ? (
+                <Button
+                  label="Install Update"
+                  variant="primary"
+                  compact
+                  loading={appUpdate.installing}
+                  icon={<ArrowDownToLine size={14} color={colors.textInverse} />}
+                  onPress={() => {
+                    haptic.medium();
+                    void installDownloadedUpdate();
+                  }}
+                  style={{ flex: 1 }}
+                />
+              ) : (
+                <Button
+                  label="Download & Update"
+                  variant="primary"
+                  compact
+                  icon={<ArrowDownToLine size={14} color={colors.textInverse} />}
+                  onPress={() => {
+                    haptic.medium();
+                    void downloadAndInstallUpdate();
+                  }}
+                  style={{ flex: 1 }}
+                />
+              )}
+            </View>
+          </Card>
+        ) : null}
 
         {/* Android Background Health Card */}
         <SectionHeader
@@ -632,6 +780,58 @@ export function DashboardScreen({
           />
         </Card>
       </ScrollView>
+
+      <ModalSheet
+        visible={changelogOpen && Boolean(appUpdate.availableManifest)}
+        onClose={() => setChangelogOpen(false)}
+        title={
+          appUpdate.availableManifest
+            ? `What's New in v${appUpdate.availableManifest.versionName}`
+            : "What's New"
+        }
+        subtitle={
+          appUpdate.availableManifest
+            ? `Build ${appUpdate.availableManifest.versionCode}${
+                appUpdate.selectedApk?.abi ? ` • ${appUpdate.selectedApk.abi}` : ''
+              }`
+            : undefined
+        }
+      >
+        <View style={styles.changelogBody}>
+          <Text style={styles.changelogText}>
+            {appUpdate.availableManifest?.changelog?.trim() ||
+              'Bug fixes, stability updates, and improvements.'}
+          </Text>
+          <View style={styles.changelogFooter}>
+            {appUpdate.downloadedPath &&
+            appUpdate.availableManifest &&
+            appUpdate.downloadedVersionCode === appUpdate.availableManifest.versionCode ? (
+              <Button
+                label="Install Update"
+                variant="primary"
+                icon={<ArrowDownToLine size={15} color={colors.textInverse} />}
+                onPress={() => {
+                  setChangelogOpen(false);
+                  void installDownloadedUpdate();
+                }}
+                fullWidth
+              />
+            ) : (
+              <Button
+                label={appUpdate.downloading ? 'Downloading...' : 'Download & Update'}
+                variant="primary"
+                disabled={appUpdate.downloading}
+                icon={<ArrowDownToLine size={15} color={colors.textInverse} />}
+                onPress={() => {
+                  setChangelogOpen(false);
+                  void downloadAndInstallUpdate();
+                }}
+                fullWidth
+              />
+            )}
+          </View>
+        </View>
+      </ModalSheet>
     </SafeAreaView>
   );
 }
@@ -760,6 +960,104 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
     marginTop: spacing.sm,
+  },
+  updateCard: {
+    marginBottom: spacing.xl,
+  },
+  updateHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  updateIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.md,
+    backgroundColor: colors.sakuraSoft,
+    borderWidth: 1,
+    borderColor: colors.sakuraBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  updateTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  updateTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  updateSubtitle: {
+    ...typography.caption,
+    marginTop: 2,
+  },
+  updateProgressWrap: {
+    marginTop: spacing.md,
+  },
+  updateProgressMeta: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  updateProgressLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.sakura,
+  },
+  updateProgressBytes: {
+    fontFamily: fontMono,
+    fontSize: 11.5,
+    color: colors.textSecondary,
+  },
+  updateProgressTrack: {
+    height: 8,
+    borderRadius: radii.pill,
+    backgroundColor: colors.input,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  updateProgressFill: {
+    height: '100%',
+    backgroundColor: colors.sakura,
+    borderRadius: radii.pill,
+  },
+  updateHintBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    backgroundColor: colors.amberSoft,
+    borderColor: colors.amberBorder,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    padding: spacing.sm + 2,
+    marginTop: spacing.md,
+  },
+  updateHintText: {
+    flex: 1,
+    fontSize: 12,
+    color: colors.amber,
+    lineHeight: 17,
+  },
+  updateActionsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
+  changelogBody: {
+    gap: spacing.lg,
+    paddingBottom: spacing.md,
+  },
+  changelogText: {
+    fontSize: 13.5,
+    color: colors.textPrimary,
+    lineHeight: 21,
+  },
+  changelogFooter: {
+    marginTop: spacing.xs,
   },
   sectionCard: {
     marginBottom: spacing.xl,

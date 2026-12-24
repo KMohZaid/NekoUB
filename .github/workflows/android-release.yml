@@ -273,6 +273,84 @@ jobs:
           echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
           echo "Published GitHub Release: $RELEASE_URL"
 
+      - name: Publish update metadata (release-metadata branch)
+        if: ${{ inputs.publish_github_release == true }}
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          APK_SHA256: ${{ steps.verify.outputs.apk_sha256 }}
+          CERT_SHA256: ${{ steps.verify.outputs.cert_sha256 }}
+          APK_SIZE_BYTES: ${{ steps.verify.outputs.apk_size_bytes }}
+          RELEASE_URL: ${{ steps.gh_release.outputs.release_url }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          META_DIR="$RUNNER_TEMP/release-metadata"
+          rm -rf "$META_DIR"
+          mkdir -p "$META_DIR"
+
+          if git ls-remote --exit-code --heads origin release-metadata >/dev/null 2>&1; then
+            git clone --depth 1 --branch release-metadata "https://x-access-token:${{ github.token }}@github.com/${REPO_SLUG}.git" "$META_DIR"
+          else
+            git init "$META_DIR"
+            git -C "$META_DIR" checkout --orphan release-metadata
+            git -C "$META_DIR" remote add origin "https://x-access-token:${{ github.token }}@github.com/${REPO_SLUG}.git"
+          fi
+
+          CHANGELOG_FILE="$RUNNER_TEMP/changelog_body.md" OUT_FILE="$META_DIR/latest.json" node - <<'JS'
+          const fs = require('fs');
+          const changelog = fs.readFileSync(process.env.CHANGELOG_FILE, 'utf8').trim();
+          const versionName = process.env.VERSION_NAME;
+          const versionCode = Number.parseInt(process.env.VERSION_CODE, 10);
+          const tag = process.env.TAG;
+          const apkName = process.env.APK_NAME;
+          const repoSlug = process.env.REPO_SLUG;
+          const sizeBytes = Number.parseInt(process.env.APK_SIZE_BYTES, 10);
+
+          const manifest = {
+            schemaVersion: 1,
+            versionName,
+            versionCode,
+            tag,
+            publishedAt: new Date().toISOString(),
+            releaseUrl: process.env.RELEASE_URL || `https://github.com/${repoSlug}/releases/tag/${tag}`,
+            certSha256: process.env.CERT_SHA256 || '',
+            changelog,
+            apks: {
+              'arm64-v8a': {
+                fileName: apkName,
+                url: `https://github.com/${repoSlug}/releases/download/${tag}/${apkName}`,
+                sha256: process.env.APK_SHA256 || '',
+                sizeBytes: Number.isFinite(sizeBytes) ? sizeBytes : 0,
+              },
+            },
+          };
+
+          fs.writeFileSync(process.env.OUT_FILE, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+          console.log('Generated latest.json:', JSON.stringify(manifest, null, 2));
+          JS
+
+          cat > "$META_DIR/README.md" <<'EOF'
+          # NekoUB Release Metadata (`release-metadata`)
+
+          This orphan branch is updated automatically by `.github/workflows/android-release.yml`
+          whenever a GitHub Release is published. The NekoUB Android app reads `latest.json`
+          from GitHub Raw to check for updates and download the ABI-matched APK.
+          EOF
+
+          git -C "$META_DIR" config user.name "github-actions[bot]"
+          git -C "$META_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$META_DIR" add latest.json README.md
+          if ! git -C "$META_DIR" diff --cached --quiet; then
+            git -C "$META_DIR" commit -m "chore(updates): publish ${TAG} (${VERSION_CODE}) metadata"
+            git -C "$META_DIR" push origin HEAD:release-metadata
+            echo "Published latest.json to release-metadata branch."
+          else
+            echo "latest.json unchanged; skipping push."
+          fi
+
       - name: Send Rich Telegram Release Announcement & APK
         if: ${{ inputs.publish_telegram == true }}
         env:

@@ -72,3 +72,13 @@ gh workflow run android-release.yml --ref react-native \
 gh run list --workflow=android-release.yml --limit 3
 gh run watch <run-id>
 ```
+
+---
+
+## In-App Update Metadata (`release-metadata` Branch)
+
+Whenever `publish_github_release=true`, the workflow automatically updates `latest.json` on the orphan **`release-metadata`** branch (never touching code branches).
+
+- **Raw Manifest URL**: `https://raw.githubusercontent.com/KMohZaid/NekoUB/release-metadata/latest.json`
+- **Schema**: `versionName`, `versionCode`, `tag`, `publishedAt`, `releaseUrl`, `certSha256`, `changelog`, and `apks` keyed by ABI (e.g. `arm64-v8a` with `fileName`, `url`, `sha256`, `sizeBytes`).
+- The app checks this URL on startup at the user's configured interval (`1h`, `6h`, `12h` default, or `24h`), downloads the ABI-matched APK with a live progress bar, verifies SHA-256, launches the Android package installer via `FileProvider`, and automatically deletes the cached APK once the installed version catches up.

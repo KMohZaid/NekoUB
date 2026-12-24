@@ -343,7 +343,8 @@ export type SettingsFieldKey =
   | 'maxSpamCount'
   | 'spamDelay'
   | 'debugChatId'
-  | 'debugLogLevel';
+  | 'debugLogLevel'
+  | 'updateCheckIntervalHours';
 
 export interface NumericSettingsDraft {
   maxSpamText: string;
@@ -619,6 +620,7 @@ export function computeDirtySettingsKeys(
     | 'maxSpamCount'
     | 'spamDelay'
     | 'debugChatId'
+    | 'updateCheckIntervalHours'
   >)[] = [
     'cmdPrefix',
     'delegatedPrefix',
@@ -658,6 +660,9 @@ export function computeDirtySettingsKeys(
   if (draft.kangAlwaysShow !== saved.kangAlwaysShow) dirty.add('kangAlwaysShow');
   if (draft.kangIgnoreDuplicates !== saved.kangIgnoreDuplicates) {
     dirty.add('kangIgnoreDuplicates');
+  }
+  if (draft.updateCheckIntervalHours !== saved.updateCheckIntervalHours) {
+    dirty.add('updateCheckIntervalHours');
   }
 
   if (numeric.maxSpamText.trim() !== String(saved.maxSpamCount)) dirty.add('maxSpamCount');
@@ -739,6 +744,7 @@ export function exportSettingsToJson(config: NekoConfig): string {
   settings.spamDelay = config.spamDelay;
   settings.debugChatId = config.debugChatId;
   settings.debugLogLevel = config.debugLogLevel;
+  settings.updateCheckIntervalHours = config.updateCheckIntervalHours;
 
   return JSON.stringify(
     {
@@ -831,6 +837,16 @@ export function parseImportedSettingsJson(rawJson: string): SettingsImportResult
 
   if (typeof source.debugChatId === 'number' && Number.isInteger(source.debugChatId)) {
     patch.debugChatId = source.debugChatId;
+    fieldCount += 1;
+  }
+
+  if (
+    source.updateCheckIntervalHours === 1 ||
+    source.updateCheckIntervalHours === 6 ||
+    source.updateCheckIntervalHours === 12 ||
+    source.updateCheckIntervalHours === 24
+  ) {
+    patch.updateCheckIntervalHours = source.updateCheckIntervalHours;
     fieldCount += 1;
   }
 

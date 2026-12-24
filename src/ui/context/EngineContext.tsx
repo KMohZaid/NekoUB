@@ -22,8 +22,20 @@ import {
   type TelegramUserProfile,
 } from '../../engine/types';
 import {
+  UPDATE_MANIFEST_URL,
+  fetchUpdateManifest,
+  isUpdateAvailable,
+  parseUpdateManifest,
+  selectApkForAbis,
+  shouldCheckForUpdate,
+  shouldCleanupDownloadedApk,
+  type SelectedUpdateApk,
+  type UpdateManifest,
+} from '../../engine/updater';
+import {
   syncAutoStartOnBootPreference,
   type AndroidPermissionsStatus,
+  type ApkDownloadProgress,
 } from '../../native';
 import { deleteRnSessionDatabase } from '../../platform/rn/sqlite-storage';
 import type { SettingsSectionId } from '../constants/presets';
@@ -72,6 +84,38 @@ const INITIAL_PERMISSIONS: AndroidPermissionsStatus = {
   sdkInt: 0,
 };
 
+export interface AppUpdateState {
+  installedVersionName: string;
+  installedVersionCode: number;
+  supportedAbis: string[];
+  checking: boolean;
+  availableManifest: UpdateManifest | null;
+  selectedApk: SelectedUpdateApk | null;
+  downloadedPath: string | null;
+  downloadedVersionCode: number;
+  downloading: boolean;
+  downloadProgress: ApkDownloadProgress | null;
+  installing: boolean;
+  needsInstallPermission: boolean;
+  error: string | null;
+}
+
+const INITIAL_UPDATE_STATE: AppUpdateState = {
+  installedVersionName: '',
+  installedVersionCode: 0,
+  supportedAbis: [],
+  checking: false,
+  availableManifest: null,
+  selectedApk: null,
+  downloadedPath: null,
+  downloadedVersionCode: 0,
+  downloading: false,
+  downloadProgress: null,
+  installing: false,
+  needsInstallPermission: false,
+  error: null,
+};
+
 export interface AuthCompletionParams {
   presetId: CredentialPresetId;
   apiId: number;
@@ -98,6 +142,7 @@ export interface EngineContextValue {
   logs: LogEntry[];
   stats: DashboardStats;
   permissions: AndroidPermissionsStatus;
+  appUpdate: AppUpdateState;
 
   startEngine: () => Promise<void>;
   stopEngine: () => Promise<void>;
@@ -121,6 +166,11 @@ export interface EngineContextValue {
   requestNotificationsPermission: () => Promise<void>;
   openAppSettings: () => Promise<void>;
   clearLogs: () => void;
+
+  checkForUpdatesNow: () => Promise<void>;
+  downloadAndInstallUpdate: () => Promise<void>;
+  cancelUpdateDownload: () => Promise<void>;
+  installDownloadedUpdate: () => Promise<void>;
 
   settingsTargetSection: SettingsSectionId | null;
   jumpToSettingsSection: (section: SettingsSectionId | null) => void;
@@ -183,8 +233,11 @@ export function EngineProvider({
   );
   const [stats, setStats] = useState<DashboardStats>(INITIAL_STATS);
   const [permissions, setPermissions] = useState<AndroidPermissionsStatus>(INITIAL_PERMISSIONS);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateState>(INITIAL_UPDATE_STATE);
   const [settingsTargetSection, setSettingsTargetSection] =
     useState<SettingsSectionId | null>(null);
+  const updateStateRef = useRef<AppUpdateState>(INITIAL_UPDATE_STATE);
+  updateStateRef.current = appUpdate;
 
   const snapshotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSnapshotRef = useRef<EngineSnapshot | null>(null);
@@ -287,6 +340,98 @@ export function EngineProvider({
         void syncAutoStartOnBootPreference(loaded.autoStartOnBoot).catch(() => {});
         const fgRunning = await engine.native.foregroundService.isRunning().catch(() => false);
         await Promise.all([refreshStats(), refreshPermissions()]);
+        // Startup-only update check & auto-cleanup of already-installed APK
+        void (async () => {
+          const updater = engine.native.updater;
+          if (!updater?.isAvailable) return;
+          try {
+            const info = await updater.getInstalledInfo();
+            if (!mounted) return;
+
+            let downloadedPath = loaded.downloadedUpdatePath || '';
+            let downloadedVersionCode = loaded.downloadedUpdateVersionCode || 0;
+
+            if (shouldCleanupDownloadedApk(info.versionCode, downloadedVersionCode, downloadedPath)) {
+              await updater.deleteFile(downloadedPath).catch(() => {});
+              await updater.cleanupUpdatesDir(null).catch(() => {});
+              downloadedPath = '';
+              downloadedVersionCode = 0;
+              await engine.stores.settings
+                .update({ downloadedUpdatePath: '', downloadedUpdateVersionCode: 0 })
+                .catch(() => {});
+            } else if (downloadedPath) {
+              const exists = await updater.fileExists(downloadedPath).catch(() => false);
+              if (!exists) {
+                downloadedPath = '';
+                downloadedVersionCode = 0;
+                await engine.stores.settings
+                  .update({ downloadedUpdatePath: '', downloadedUpdateVersionCode: 0 })
+                  .catch(() => {});
+              }
+            }
+
+            const applyManifest = (manifest: UpdateManifest | null) => {
+              const available = isUpdateAvailable(manifest, info.versionCode) ? manifest : null;
+              const selectedApk = available
+                ? selectApkForAbis(available, info.supportedAbis)
+                : null;
+              if (!mounted) return;
+              setAppUpdate((prev) => ({
+                ...prev,
+                installedVersionName: info.versionName,
+                installedVersionCode: info.versionCode,
+                supportedAbis: info.supportedAbis,
+                availableManifest: available && selectedApk ? available : null,
+                selectedApk,
+                downloadedPath:
+                  available && downloadedPath && downloadedVersionCode === available.versionCode
+                    ? downloadedPath
+                    : null,
+                downloadedVersionCode:
+                  available && downloadedPath && downloadedVersionCode === available.versionCode
+                    ? downloadedVersionCode
+                    : 0,
+              }));
+            };
+
+            const cached = parseUpdateManifest(loaded.cachedUpdateManifestJson);
+            applyManifest(cached);
+
+            if (shouldCheckForUpdate(loaded.lastUpdateCheckAt, loaded.updateCheckIntervalHours)) {
+              setAppUpdate((prev) => ({ ...prev, checking: true, error: null }));
+              try {
+                const fresh = await fetchUpdateManifest(UPDATE_MANIFEST_URL);
+                if (!mounted) return;
+                if (
+                  downloadedPath &&
+                  downloadedVersionCode > 0 &&
+                  fresh.versionCode > downloadedVersionCode
+                ) {
+                  await updater.deleteFile(downloadedPath).catch(() => {});
+                  downloadedPath = '';
+                  downloadedVersionCode = 0;
+                }
+                await engine.stores.settings
+                  .update({
+                    lastUpdateCheckAt: Date.now(),
+                    cachedUpdateManifestJson: JSON.stringify(fresh),
+                    downloadedUpdatePath: downloadedPath,
+                    downloadedUpdateVersionCode: downloadedVersionCode,
+                  })
+                  .catch(() => {});
+                applyManifest(fresh);
+              } catch {
+                // Keep cached state quietly on startup network failure
+              } finally {
+                if (mounted) {
+                  setAppUpdate((prev) => ({ ...prev, checking: false }));
+                }
+              }
+            }
+          } catch {
+            // Non-fatal updater init failure
+          }
+        })();
         if (mounted) {
           setReady(true);
           if (
@@ -615,6 +760,190 @@ export function EngineProvider({
     setLogs([]);
   }, [engine]);
 
+  const checkForUpdatesNow = useCallback(async () => {
+    const updater = engine.native.updater;
+    if (!updater?.isAvailable) return;
+    setAppUpdate((prev) => ({ ...prev, checking: true, error: null }));
+    try {
+      const info = await updater.getInstalledInfo();
+      const fresh = await fetchUpdateManifest(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`);
+      const currentCfg = engine.stores.settings.get();
+      let downloadedPath = currentCfg.downloadedUpdatePath || '';
+      let downloadedVersionCode = currentCfg.downloadedUpdateVersionCode || 0;
+
+      if (shouldCleanupDownloadedApk(info.versionCode, downloadedVersionCode, downloadedPath)) {
+        await updater.deleteFile(downloadedPath).catch(() => {});
+        await updater.cleanupUpdatesDir(null).catch(() => {});
+        downloadedPath = '';
+        downloadedVersionCode = 0;
+      } else if (downloadedPath && downloadedVersionCode !== fresh.versionCode) {
+        await updater.deleteFile(downloadedPath).catch(() => {});
+        downloadedPath = '';
+        downloadedVersionCode = 0;
+      } else if (downloadedPath) {
+        const exists = await updater.fileExists(downloadedPath).catch(() => false);
+        if (!exists) {
+          downloadedPath = '';
+          downloadedVersionCode = 0;
+        }
+      }
+
+      await engine.stores.settings.update({
+        lastUpdateCheckAt: Date.now(),
+        cachedUpdateManifestJson: JSON.stringify(fresh),
+        downloadedUpdatePath: downloadedPath,
+        downloadedUpdateVersionCode: downloadedVersionCode,
+      });
+
+      const available = isUpdateAvailable(fresh, info.versionCode) ? fresh : null;
+      const selectedApk = available ? selectApkForAbis(available, info.supportedAbis) : null;
+      setAppUpdate((prev) => ({
+        ...prev,
+        installedVersionName: info.versionName,
+        installedVersionCode: info.versionCode,
+        supportedAbis: info.supportedAbis,
+        checking: false,
+        availableManifest: available && selectedApk ? available : null,
+        selectedApk,
+        downloadedPath:
+          available && downloadedPath && downloadedVersionCode === available.versionCode
+            ? downloadedPath
+            : null,
+        downloadedVersionCode:
+          available && downloadedPath && downloadedVersionCode === available.versionCode
+            ? downloadedVersionCode
+            : 0,
+        error: null,
+      }));
+    } catch (err) {
+      setAppUpdate((prev) => ({
+        ...prev,
+        checking: false,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    }
+  }, [engine]);
+
+  const installDownloadedUpdate = useCallback(async () => {
+    const updater = engine.native.updater;
+    const state = updateStateRef.current;
+    if (!updater?.isAvailable || !state.downloadedPath) return;
+    setAppUpdate((prev) => ({
+      ...prev,
+      installing: true,
+      needsInstallPermission: false,
+      error: null,
+    }));
+    try {
+      const exists = await updater.fileExists(state.downloadedPath);
+      if (!exists) {
+        await engine.stores.settings.update({
+          downloadedUpdatePath: '',
+          downloadedUpdateVersionCode: 0,
+        });
+        setAppUpdate((prev) => ({
+          ...prev,
+          installing: false,
+          downloadedPath: null,
+          downloadedVersionCode: 0,
+          error: 'Downloaded APK was cleared by Android. Tap Download & Update again.',
+        }));
+        return;
+      }
+      const res = await updater.installApk(state.downloadedPath);
+      setAppUpdate((prev) => ({
+        ...prev,
+        installing: false,
+        needsInstallPermission: res.needsPermission,
+      }));
+    } catch (err) {
+      setAppUpdate((prev) => ({
+        ...prev,
+        installing: false,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    }
+  }, [engine]);
+
+  const downloadAndInstallUpdate = useCallback(async () => {
+    const updater = engine.native.updater;
+    const state = updateStateRef.current;
+    if (!updater?.isAvailable || !state.availableManifest || !state.selectedApk) return;
+    if (state.downloading) return;
+
+    const manifest = state.availableManifest;
+    const asset = state.selectedApk.asset;
+
+    if (
+      state.downloadedPath &&
+      state.downloadedVersionCode === manifest.versionCode &&
+      (await updater.fileExists(state.downloadedPath).catch(() => false))
+    ) {
+      await installDownloadedUpdate();
+      return;
+    }
+
+    setAppUpdate((prev) => ({
+      ...prev,
+      downloading: true,
+      downloadProgress: { bytesWritten: 0, totalBytes: asset.sizeBytes ?? -1, progress: 0 },
+      needsInstallPermission: false,
+      error: null,
+    }));
+
+    try {
+      const result = await updater.downloadApk(asset.url, asset.fileName, (progress) => {
+        setAppUpdate((prev) => ({ ...prev, downloadProgress: progress }));
+      });
+
+      if (asset.sha256 && result.sha256.toLowerCase() !== asset.sha256.toLowerCase()) {
+        await updater.deleteFile(result.path).catch(() => {});
+        throw new Error('Downloaded APK checksum mismatch. Please retry.');
+      }
+
+      await updater.cleanupUpdatesDir(asset.fileName).catch(() => {});
+      await engine.stores.settings.update({
+        downloadedUpdatePath: result.path,
+        downloadedUpdateVersionCode: manifest.versionCode,
+      });
+
+      setAppUpdate((prev) => ({
+        ...prev,
+        downloading: false,
+        downloadProgress: {
+          bytesWritten: result.bytes,
+          totalBytes: result.bytes,
+          progress: 1,
+        },
+        downloadedPath: result.path,
+        downloadedVersionCode: manifest.versionCode,
+      }));
+
+      const installRes = await updater.installApk(result.path);
+      setAppUpdate((prev) => ({
+        ...prev,
+        needsInstallPermission: installRes.needsPermission,
+      }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAppUpdate((prev) => ({
+        ...prev,
+        downloading: false,
+        downloadProgress: null,
+        error: msg.toLowerCase().includes('cancel') ? null : msg,
+      }));
+    }
+  }, [engine, installDownloadedUpdate]);
+
+  const cancelUpdateDownload = useCallback(async () => {
+    await engine.native.updater?.cancelDownload().catch(() => {});
+    setAppUpdate((prev) => ({
+      ...prev,
+      downloading: false,
+      downloadProgress: null,
+    }));
+  }, [engine]);
+
   const isAuthorized = Boolean(config.sessionString && config.sessionString.trim().length > 0);
 
   const value = useMemo<EngineContextValue>(
@@ -628,6 +957,7 @@ export function EngineProvider({
       logs,
       stats,
       permissions,
+      appUpdate,
       startEngine,
       stopEngine,
       reconnectEngine,
@@ -647,6 +977,10 @@ export function EngineProvider({
       requestNotificationsPermission,
       openAppSettings,
       clearLogs,
+      checkForUpdatesNow,
+      downloadAndInstallUpdate,
+      cancelUpdateDownload,
+      installDownloadedUpdate,
       settingsTargetSection,
       jumpToSettingsSection: setSettingsTargetSection,
     }),
@@ -660,6 +994,7 @@ export function EngineProvider({
       logs,
       stats,
       permissions,
+      appUpdate,
       startEngine,
       stopEngine,
       reconnectEngine,
@@ -679,6 +1014,10 @@ export function EngineProvider({
       requestNotificationsPermission,
       openAppSettings,
       clearLogs,
+      checkForUpdatesNow,
+      downloadAndInstallUpdate,
+      cancelUpdateDownload,
+      installDownloadedUpdate,
       settingsTargetSection,
     ],
   );

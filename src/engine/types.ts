@@ -465,7 +465,16 @@ export interface NekoConfig {
   // --- Debug Logging ---
   debugChatId: number;
   debugLogLevel: LogLevel;
+
+  // --- App Updates ---
+  updateCheckIntervalHours: UpdateCheckIntervalHours;
+  lastUpdateCheckAt: number;
+  cachedUpdateManifestJson: string;
+  downloadedUpdatePath: string;
+  downloadedUpdateVersionCode: number;
 }
+
+export type UpdateCheckIntervalHours = 1 | 6 | 12 | 24;
 
 export const DEFAULT_NEKO_CONFIG: NekoConfig = {
   presetId: 'telegram-desktop',
@@ -529,6 +538,12 @@ export const DEFAULT_NEKO_CONFIG: NekoConfig = {
 
   debugChatId: 0,
   debugLogLevel: 'INFO',
+
+  updateCheckIntervalHours: 12,
+  lastUpdateCheckAt: 0,
+  cachedUpdateManifestJson: '',
+  downloadedUpdatePath: '',
+  downloadedUpdateVersionCode: 0,
 };
 
 /** Keys persisted inside Android Keystore-backed SecureStore rather than plaintext storage. */

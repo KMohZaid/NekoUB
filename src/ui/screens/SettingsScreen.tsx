@@ -40,7 +40,7 @@ import {
   UserCircle,
   X,
 } from 'lucide-react-native';
-import type { LogLevel, NekoConfig } from '../../engine/types';
+import type { LogLevel, NekoConfig, UpdateCheckIntervalHours } from '../../engine/types';
 import {
   LOG_LEVELS,
   computeDirtySettingsKeys,
@@ -77,7 +77,25 @@ const CORE_SETTINGS_FIELDS: ReadonlySet<SettingsFieldKey> = new Set([
   'aggressiveKeepAlive',
   'debugChatId',
   'debugLogLevel',
+  'updateCheckIntervalHours',
 ]);
+
+const UPDATE_INTERVAL_OPTIONS = ['1h', '6h', '12h', '24h'] as const;
+type UpdateIntervalLabel = (typeof UPDATE_INTERVAL_OPTIONS)[number];
+
+function intervalHoursToLabel(hours: UpdateCheckIntervalHours): UpdateIntervalLabel {
+  if (hours === 1) return '1h';
+  if (hours === 6) return '6h';
+  if (hours === 24) return '24h';
+  return '12h';
+}
+
+function labelToIntervalHours(label: UpdateIntervalLabel): UpdateCheckIntervalHours {
+  if (label === '1h') return 1;
+  if (label === '6h') return 6;
+  if (label === '24h') return 24;
+  return 12;
+}
 
 interface FloatingAlertState {
   tone: 'error' | 'success';
@@ -91,6 +109,7 @@ export function SettingsScreen(): React.JSX.Element {
     config,
     snapshot,
     permissions,
+    appUpdate,
     updateConfig,
     signOut,
     requestAllFilesAccess,
@@ -98,6 +117,7 @@ export function SettingsScreen(): React.JSX.Element {
     requestNotificationsPermission,
     requestBatteryExemption,
     openAppSettings,
+    checkForUpdatesNow,
     settingsTargetSection,
     jumpToSettingsSection,
   } = useEngine();
@@ -151,6 +171,7 @@ export function SettingsScreen(): React.JSX.Element {
         'autoStartOnBoot',
         'aggressiveKeepAlive',
         'debugLogLevel',
+        'updateCheckIntervalHours',
       ] as const;
 
       for (const key of coreKeys) {
@@ -303,6 +324,7 @@ export function SettingsScreen(): React.JSX.Element {
         aggressiveKeepAlive: draft.aggressiveKeepAlive,
         debugChatId: validation.parsed.debugChatId,
         debugLogLevel: draft.debugLogLevel,
+        updateCheckIntervalHours: draft.updateCheckIntervalHours,
       });
       setDraft(saved);
       setDebugChatText(saved.debugChatId ? String(saved.debugChatId) : '');
@@ -715,8 +737,45 @@ export function SettingsScreen(): React.JSX.Element {
               onChange={(debugLogLevel) => updateField('debugLogLevel', debugLogLevel)}
               modified={dirtyKeys.has('debugLogLevel')}
               onRevert={() => revertField('debugLogLevel')}
-              containerStyle={{ marginBottom: 0 }}
             />
+
+            <Divider />
+
+            <Text style={styles.subGroupHeading}>App Updates (Startup Check)</Text>
+            <ChipSelector<UpdateIntervalLabel>
+              label="Check Frequency (Default: 12h)"
+              options={UPDATE_INTERVAL_OPTIONS}
+              value={intervalHoursToLabel(draft.updateCheckIntervalHours)}
+              onChange={(label) =>
+                updateField('updateCheckIntervalHours', labelToIntervalHours(label))
+              }
+              modified={dirtyKeys.has('updateCheckIntervalHours')}
+              onRevert={() => revertField('updateCheckIntervalHours')}
+              containerStyle={{ marginBottom: spacing.xs }}
+            />
+            <Text style={styles.helperIntro}>
+              Checks GitHub release metadata only on app startup once this interval has elapsed.
+            </Text>
+            <View style={{ marginTop: spacing.xs }}>
+              <Button
+                label={
+                  appUpdate.checking
+                    ? 'Checking for Updates...'
+                    : appUpdate.availableManifest
+                      ? `Update v${appUpdate.availableManifest.versionName} Available (See Home)`
+                      : 'Check for Updates Now'
+                }
+                variant="outline"
+                compact
+                loading={appUpdate.checking}
+                icon={<Download size={14} color={colors.lavender} />}
+                onPress={() => {
+                  haptic.light();
+                  void checkForUpdatesNow();
+                }}
+                fullWidth
+              />
+            </View>
           </Card>
         </View>
 

@@ -316,7 +316,51 @@ export interface INekoPermissionsBridge {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Unified Native Bridge
+// 6. NekoUpdaterModule (In-App APK Downloader & Installer)
+// ---------------------------------------------------------------------------
+
+export interface InstalledAppInfo {
+  versionName: string;
+  versionCode: number;
+  supportedAbis: string[];
+  canInstallPackages: boolean;
+}
+
+export interface ApkDownloadProgress {
+  bytesWritten: number;
+  totalBytes: number;
+  /** 0..1 when Content-Length is known, or -1 if indeterminate. */
+  progress: number;
+}
+
+export interface ApkDownloadResult {
+  path: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface ApkInstallResult {
+  started: boolean;
+  needsPermission: boolean;
+}
+
+export interface INekoUpdaterBridge {
+  readonly isAvailable: boolean;
+  getInstalledInfo(): Promise<InstalledAppInfo>;
+  downloadApk(
+    url: string,
+    fileName: string,
+    onProgress?: (progress: ApkDownloadProgress) => void,
+  ): Promise<ApkDownloadResult>;
+  cancelDownload(): Promise<void>;
+  installApk(apkPath: string): Promise<ApkInstallResult>;
+  fileExists(filePath: string): Promise<boolean>;
+  deleteFile(filePath: string): Promise<boolean>;
+  cleanupUpdatesDir(keepFileName?: string | null): Promise<number>;
+}
+
+// ---------------------------------------------------------------------------
+// 7. Unified Native Bridge
 // ---------------------------------------------------------------------------
 
 export interface INekoNativeBridge {
@@ -325,4 +369,5 @@ export interface INekoNativeBridge {
   foregroundService: IForegroundServiceBridge;
   python?: INekoPythonBridge;
   permissions?: INekoPermissionsBridge;
+  updater?: INekoUpdaterBridge;
 }

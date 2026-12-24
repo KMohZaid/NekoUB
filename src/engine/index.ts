@@ -66,6 +66,21 @@ export {
   getExistingSingletonEngine,
   resetSingletonEngine,
 } from './singleton';
+export {
+  UPDATE_CHECK_INTERVAL_OPTIONS,
+  UPDATE_MANIFEST_URL,
+  UPDATE_METADATA_BRANCH,
+  fetchUpdateManifest,
+  isUpdateAvailable,
+  normalizeUpdateIntervalHours,
+  parseUpdateManifest,
+  selectApkForAbis,
+  shouldCheckForUpdate,
+  shouldCleanupDownloadedApk,
+  type SelectedUpdateApk,
+  type UpdateApkAsset,
+  type UpdateManifest,
+} from './updater';
 
 // Re-export convenient Settings helper for UI
 export { deriveStickersetBase } from '../storage/settings-store';

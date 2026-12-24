@@ -28,6 +28,7 @@ const REQUIRED_PERMISSIONS = [
   'android.permission.READ_MEDIA_IMAGES',
   'android.permission.READ_MEDIA_VIDEO',
   'android.permission.READ_MEDIA_AUDIO',
+  'android.permission.REQUEST_INSTALL_PACKAGES',
 ];
 
 function setGradleProperty(props, key, value) {
@@ -93,6 +94,18 @@ function withNekoNativeFiles(config) {
         fs.mkdirSync(drawableDir, { recursive: true });
         fs.copyFileSync(notifIconSrc, path.join(drawableDir, 'ic_stat_nekoub.png'));
       }
+
+      // Write FileProvider paths XML for in-app APK updater
+      const xmlDir = path.join(platformProjectRoot, 'app', 'src', 'main', 'res', 'xml');
+      fs.mkdirSync(xmlDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(xmlDir, 'neko_update_paths.xml'),
+        '<?xml version="1.0" encoding="utf-8"?>\n' +
+          '<paths xmlns:android="http://schemas.android.com/apk/res/android">\n' +
+          '    <cache-path name="nekoub_updates" path="updates/" />\n' +
+          '</paths>\n',
+        'utf8',
+      );
 
       return modConfig;
     },
@@ -356,6 +369,29 @@ function withNekoManifest(config) {
         'android:enabled': 'true',
         'android:exported': 'false',
       },
+    });
+
+    // Register FileProvider for in-app APK updates
+    app.provider = app.provider || [];
+    const updateAuthority = '${applicationId}.nekoub.updateprovider';
+    app.provider = app.provider.filter(
+      (p) => !(p.$ && p.$['android:authorities'] === updateAuthority),
+    );
+    app.provider.push({
+      $: {
+        'android:name': 'androidx.core.content.FileProvider',
+        'android:authorities': updateAuthority,
+        'android:exported': 'false',
+        'android:grantUriPermissions': 'true',
+      },
+      'meta-data': [
+        {
+          $: {
+            'android:name': 'android.support.FILE_PROVIDER_PATHS',
+            'android:resource': '@xml/neko_update_paths',
+          },
+        },
+      ],
     });
 
     return modConfig;

@@ -15,6 +15,7 @@ class NekoNativePackage : ReactPackage {
             NekoMediaModule(reactContext),
             NekoShellModule(reactContext),
             NekoForegroundModule(reactContext),
+            NekoUpdaterModule(reactContext),
         )
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
