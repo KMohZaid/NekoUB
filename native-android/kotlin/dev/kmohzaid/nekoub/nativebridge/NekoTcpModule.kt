@@ -1,4 +1,4 @@
-package com.nekoub.app.nativebridge
+package dev.kmohzaid.nekoub.nativebridge
 
 import android.content.Context
 import android.net.TrafficStats

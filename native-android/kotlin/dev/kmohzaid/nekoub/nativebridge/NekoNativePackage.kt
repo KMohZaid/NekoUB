@@ -1,4 +1,4 @@
-package com.nekoub.app.nativebridge
+package dev.kmohzaid.nekoub.nativebridge
 
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule

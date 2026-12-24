@@ -1,4 +1,4 @@
-package com.nekoub.app.nativebridge
+package dev.kmohzaid.nekoub.nativebridge
 
 import android.util.Base64
 import com.facebook.react.bridge.Arguments

@@ -1,4 +1,4 @@
-package com.nekoub.app.nativebridge
+package dev.kmohzaid.nekoub.nativebridge
 
 import android.os.Environment
 import com.chaquo.python.Python

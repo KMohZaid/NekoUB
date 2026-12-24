@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +11,15 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
-import { Check, Copy, Search, Terminal, Trash2, X } from 'lucide-react-native';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Search,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react-native';
 import type { LogEntry, LogLevel } from '../../engine/types';
 import { useEngine } from '../context/EngineContext';
 import { Button } from '../components';
@@ -163,6 +172,24 @@ export function LogsScreen(): React.JSX.Element {
         </View>
       </View>
 
+      {/* Privacy Warning Banner */}
+      <View style={styles.privacyBanner}>
+        <AlertTriangle size={16} color={colors.amber} style={{ marginTop: 1 }} />
+        <Text style={styles.privacyText}>
+          Logs may contain private chat IDs or account info — do not share publicly. To report an issue, share them only with the developer Zaidu (
+          <Text
+            style={styles.privacyLink}
+            onPress={() => {
+              haptic.light();
+              void Linking.openURL('https://t.me/SaudagarAli');
+            }}
+          >
+            @SaudagarAli
+          </Text>
+          ).
+        </Text>
+      </View>
+
       {/* Search Box */}
       <View style={styles.searchWrap}>
         <Search size={16} color={colors.textMuted} />
@@ -273,6 +300,30 @@ const styles = StyleSheet.create({
   headerBtns: {
     flexDirection: 'row',
     gap: spacing.sm,
+  },
+  privacyBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.sm + 2,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
+    borderRadius: radii.md,
+    backgroundColor: colors.amberSoft,
+    borderWidth: 1,
+    borderColor: colors.amberBorder,
+  },
+  privacyText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.amber,
+  },
+  privacyLink: {
+    color: colors.sakura,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
   searchWrap: {
     flexDirection: 'row',

@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -61,9 +61,23 @@ const MAIN_TABS: readonly TabConfig[] = [
  * - Renders custom zero-lag Twilight Neko Bottom Tab bar when authorized
  */
 export function AppNavigator(): React.JSX.Element {
-  const { ready, bootError, isAuthorized, snapshot, jumpToSettingsSection } = useEngine();
+  const { ready, bootError, isAuthorized, snapshot, config, jumpToSettingsSection } = useEngine();
   const [activeTab, setActiveTab] = useState<MainTabId>('Home');
   const insets = useSafeAreaInsets();
+
+  const visibleTabs = useMemo(
+    () =>
+      config.accessSharingEnabled
+        ? MAIN_TABS
+        : MAIN_TABS.filter((tab) => tab.id !== 'Access'),
+    [config.accessSharingEnabled],
+  );
+
+  useEffect(() => {
+    if (!config.accessSharingEnabled && activeTab === 'Access') {
+      setActiveTab('Home');
+    }
+  }, [config.accessSharingEnabled, activeTab]);
 
   const handleConfigureSection = useCallback(
     (section: SettingsSectionId) => {
@@ -127,7 +141,7 @@ export function AppNavigator(): React.JSX.Element {
           { paddingBottom: Math.max(insets.bottom, 10) },
         ]}
       >
-        {MAIN_TABS.map((tab) => {
+        {visibleTabs.map((tab) => {
           const active = activeTab === tab.id;
           const tint = active ? colors.sakura : colors.textMuted;
           const showLiveDot = tab.id === 'Home' && snapshot.state === 'running';

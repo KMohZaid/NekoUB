@@ -33,13 +33,13 @@ import type {
 } from '../../engine/types';
 import {
   PLUGIN_FILTER_TABS,
-  getSettingsSectionForPlugin,
   mapPluginCategoryToFilter,
   type PluginFilterTab,
   type SettingsSectionId,
 } from '../constants/presets';
 import { useEngine } from '../context/EngineContext';
 import { Button, ModalSheet, StatusPill, type BadgeTone } from '../components';
+import { PluginConfigPanel } from '../components/PluginConfigPanel';
 import { colors, fontMono, haptic, radii, spacing, typography } from '../theme';
 
 interface PluginsScreenProps {
@@ -274,10 +274,6 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
     [handleToggle, primaryPrefix, togglingIds],
   );
 
-  const selectedConfigSection = selectedPlugin
-    ? getSettingsSectionForPlugin(selectedPlugin.id)
-    : null;
-
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       {/* Header */}
@@ -369,7 +365,7 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
         }
       />
 
-      {/* Plugin Detail Modal */}
+      {/* Plugin Detail + Inline Configuration Modal (Scrollable) */}
       <ModalSheet
         visible={Boolean(selectedPlugin)}
         title={selectedPlugin?.displayName ?? 'Plugin Details'}
@@ -379,25 +375,6 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
             : undefined
         }
         onClose={() => setSelectedPluginId(null)}
-        footer={
-          selectedPlugin ? (
-            <View style={styles.modalFooter}>
-              {selectedConfigSection ? (
-                <Button
-                  label="Configure Plugin"
-                  variant="primary"
-                  icon={<Settings2 size={16} color={colors.textInverse} />}
-                  onPress={() => {
-                    const target = selectedConfigSection;
-                    setSelectedPluginId(null);
-                    onConfigureSection(target);
-                  }}
-                  fullWidth
-                />
-              ) : null}
-            </View>
-          ) : null
-        }
       >
         {selectedPlugin ? (
           <View>
@@ -549,6 +526,14 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
             ) : (
               <Text style={typography.caption}>This plugin registers background listeners only.</Text>
             )}
+
+            <PluginConfigPanel
+              pluginId={selectedPlugin.id}
+              onOpenSettingsSection={(sec) => {
+                setSelectedPluginId(null);
+                onConfigureSection(sec);
+              }}
+            />
           </View>
         ) : null}
       </ModalSheet>

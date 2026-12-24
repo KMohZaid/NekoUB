@@ -1,4 +1,4 @@
-package com.nekoub.app.nativebridge
+package dev.kmohzaid.nekoub.nativebridge
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -248,12 +248,12 @@ class NekoForegroundService : Service() {
         const val CHANNEL_ID = "nekoub_service_v2"
         const val NOTIFICATION_ID = 42001
 
-        const val ACTION_START = "com.nekoub.app.action.START"
-        const val ACTION_BOOT_AUTOSTART = "com.nekoub.app.action.BOOT_AUTOSTART"
-        const val ACTION_UPDATE = "com.nekoub.app.action.UPDATE"
-        const val ACTION_RECONNECT = "com.nekoub.app.action.RECONNECT"
-        const val ACTION_STOP = "com.nekoub.app.action.STOP"
-        const val ACTION_NOTIFICATION_DISMISSED = "com.nekoub.app.action.NOTIFICATION_DISMISSED"
+        const val ACTION_START = "dev.kmohzaid.nekoub.action.START"
+        const val ACTION_BOOT_AUTOSTART = "dev.kmohzaid.nekoub.action.BOOT_AUTOSTART"
+        const val ACTION_UPDATE = "dev.kmohzaid.nekoub.action.UPDATE"
+        const val ACTION_RECONNECT = "dev.kmohzaid.nekoub.action.RECONNECT"
+        const val ACTION_STOP = "dev.kmohzaid.nekoub.action.STOP"
+        const val ACTION_NOTIFICATION_DISMISSED = "dev.kmohzaid.nekoub.action.NOTIFICATION_DISMISSED"
 
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"

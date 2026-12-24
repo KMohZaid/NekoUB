@@ -325,6 +325,8 @@ export type SettingsFieldKey =
   | 'stickersetTitleFormat'
   | 'themedStickersetShortname'
   | 'themedStickersetDisplayName'
+  | 'kangAlwaysShow'
+  | 'kangIgnoreDuplicates'
   | 'aiSystemPrompt'
   | 'ttsDefaultVoice'
   | 'ttsEdgeVoice'
@@ -612,6 +614,8 @@ export function computeDirtySettingsKeys(
     | 'autoStartOnBoot'
     | 'aggressiveKeepAlive'
     | 'allowShellExec'
+    | 'kangAlwaysShow'
+    | 'kangIgnoreDuplicates'
     | 'maxSpamCount'
     | 'spamDelay'
     | 'debugChatId'
@@ -651,6 +655,10 @@ export function computeDirtySettingsKeys(
   if (draft.autoStartOnBoot !== saved.autoStartOnBoot) dirty.add('autoStartOnBoot');
   if (draft.aggressiveKeepAlive !== saved.aggressiveKeepAlive) dirty.add('aggressiveKeepAlive');
   if (draft.allowShellExec !== saved.allowShellExec) dirty.add('allowShellExec');
+  if (draft.kangAlwaysShow !== saved.kangAlwaysShow) dirty.add('kangAlwaysShow');
+  if (draft.kangIgnoreDuplicates !== saved.kangIgnoreDuplicates) {
+    dirty.add('kangIgnoreDuplicates');
+  }
 
   if (numeric.maxSpamText.trim() !== String(saved.maxSpamCount)) dirty.add('maxSpamCount');
   if (numeric.spamDelayText.trim() !== String(saved.spamDelay)) dirty.add('spamDelay');
@@ -695,6 +703,9 @@ const EXPORTABLE_BOOLEAN_KEYS = [
   'autoStartOnBoot',
   'aggressiveKeepAlive',
   'allowShellExec',
+  'accessSharingEnabled',
+  'kangAlwaysShow',
+  'kangIgnoreDuplicates',
 ] as const;
 
 const VALID_PARSE_MODES = new Set<string>(PARSE_MODES);

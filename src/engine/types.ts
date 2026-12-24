@@ -432,6 +432,11 @@ export interface NekoConfig {
   stickersetTitleFormat: string;
   themedStickersetShortname: string;
   themedStickersetDisplayName: string;
+  kangAlwaysShow: boolean;
+  kangIgnoreDuplicates: boolean;
+
+  // --- Access Sharing Tab Gate ---
+  accessSharingEnabled: boolean;
 
   // --- TTS & Voice (.say / .tts / .vn) ---
   ttsDefaultVoice: string;
@@ -471,10 +476,11 @@ export const DEFAULT_NEKO_CONFIG: NekoConfig = {
   cmdPrefix: '.$',
   delegatedPrefix: ',#?',
   clientName: 'NekoUB',
-  parseMode: 'markdown',
+  parseMode: 'html',
   autoStartOnBoot: false,
   aggressiveKeepAlive: true,
   allowShellExec: true,
+  accessSharingEnabled: false,
 
   enabledPlugins: {
     demo: false,
@@ -492,6 +498,8 @@ export const DEFAULT_NEKO_CONFIG: NekoConfig = {
   stickersetTitleFormat: '',
   themedStickersetShortname: '',
   themedStickersetDisplayName: '',
+  kangAlwaysShow: false,
+  kangIgnoreDuplicates: false,
 
   ttsDefaultVoice: 'adam',
   ttsEdgeVoice: 'en-US-AriaNeural',

@@ -2552,8 +2552,12 @@ export function createStickerPlugin(): Plugin {
 
           const appendMode = ctx.options.getBoolean('append_mode', false);
           const theme = ctx.options.getString('theme') ?? null;
-          const allowDuplicates = ctx.options.getBoolean('duplicate', false);
-          const showSticker = ctx.options.getBoolean('show', false);
+          const allowDuplicates =
+            ctx.options.getBoolean('duplicate', false) ||
+            Boolean(ctx.config.kangIgnoreDuplicates);
+          const showSticker =
+            ctx.options.getBoolean('show', false) ||
+            Boolean(ctx.config.kangAlwaysShow);
           const { packRef, emojiText } = parseKangPositional(
             ctx.options.positional,
             Boolean(theme),

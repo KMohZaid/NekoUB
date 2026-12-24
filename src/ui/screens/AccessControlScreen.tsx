@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import {
+  AlertTriangle,
   Ban,
   Key,
   Plus,
@@ -283,6 +284,20 @@ export function AccessControlScreen(): React.JSX.Element {
           icon={<Plus size={15} color={colors.textInverse} />}
           onPress={openAddModal}
         />
+      </View>
+
+      {/* Account Access Security Warning */}
+      <View style={styles.securityBanner}>
+        <AlertTriangle size={17} color={colors.coral} style={{ marginTop: 1 }} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.securityBannerTitle}>Account Access Warning</Text>
+          <Text style={styles.securityBannerText}>
+            Users added here can execute commands through your Telegram account:
+            {'\n'}• Sudoers: near-full control (including .eval Python & .exec shell if enabled, reading/sending/deleting messages).
+            {'\n'}• Share Users & Grants: run delegated commands as your account.
+            {'\n'}Only grant access to people you completely trust.
+          </Text>
+        </View>
       </View>
 
       {/* Segmented Control */}
@@ -632,6 +647,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
     paddingBottom: spacing.md,
+  },
+  securityBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm + 2,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.md,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    backgroundColor: colors.coralSoft,
+    borderWidth: 1,
+    borderColor: colors.coralBorder,
+  },
+  securityBannerTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.coral,
+    marginBottom: 3,
+  },
+  securityBannerText: {
+    fontSize: 11.5,
+    lineHeight: 16.5,
+    color: colors.textPrimary,
   },
   title: {
     ...typography.h1,

@@ -48,9 +48,9 @@ function withNekoNativeFiles(config) {
         projectRoot,
         'native-android',
         'kotlin',
-        'com',
+        'dev',
+        'kmohzaid',
         'nekoub',
-        'app',
         'nativebridge',
       );
       const dstKotlinDir = path.join(
@@ -59,9 +59,9 @@ function withNekoNativeFiles(config) {
         'src',
         'main',
         'java',
-        'com',
+        'dev',
+        'kmohzaid',
         'nekoub',
-        'app',
         'nativebridge',
       );
 
@@ -102,7 +102,7 @@ function withNekoNativeFiles(config) {
 function withNekoMainApplication(config) {
   return withMainApplication(config, (modConfig) => {
     let contents = modConfig.modResults.contents;
-    const importLine = 'import com.nekoub.app.nativebridge.NekoNativePackage';
+    const importLine = 'import dev.kmohzaid.nekoub.nativebridge.NekoNativePackage';
 
     if (!contents.includes(importLine)) {
       if (contents.includes('import expo.modules.ReactNativeHostWrapper')) {
