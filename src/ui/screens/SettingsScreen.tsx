@@ -329,7 +329,7 @@ export function SettingsScreen(): React.JSX.Element {
 
   const profile = snapshot.account ?? config.accountProfile;
   const activePreset = getPresetOption(config.presetId);
-  const appVersion = Constants.expoConfig?.version ?? '2.1.0';
+  const appVersion = Constants.expoConfig?.version ?? '2.1.1';
 
   const handleEnableAccessSharing = async () => {
     await updateConfig({ accessSharingEnabled: true });
