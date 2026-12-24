@@ -582,6 +582,7 @@ export function SettingsScreen(): React.JSX.Element {
               onRevert={() => revertField('clientName')}
               error={fieldErrors.clientName}
               placeholder="NekoUB"
+              hint="Shown in the Home header and .alive footer"
             />
 
             <Divider />

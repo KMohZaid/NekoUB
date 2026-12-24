@@ -45,6 +45,8 @@ export const alivePlugin: Plugin = {
                 ? Math.max(0, Date.now() - snapshot.startedAt)
                 : Math.max(0, Date.now() - moduleStartedAt);
 
+          const clientName = ctx.config.clientName?.trim() || 'NekoUB';
+
           const header = [
             '╔═══════════════════╗',
             '║       NekoUB Userbot       ║',
@@ -71,7 +73,7 @@ export const alivePlugin: Plugin = {
             '└───────────────┘',
             '',
             `<b>✨ Prefix:</b> <code>${escapeHtml(ctx.config.cmdPrefix)}</code>`,
-            '<b>💝 Made with love by NekoUB</b>',
+            `<b>💝 Made with love by ${escapeHtml(clientName)}</b>`,
           ].join('\n');
 
           await ctx.respond(aliveMsg, { parseMode: 'html' });
