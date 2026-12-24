@@ -101,6 +101,7 @@ export function PluginConfigPanel({
 
   // Groq new key input
   const [newGroqKey, setNewGroqKey] = useState('');
+  const [groqKeyError, setGroqKeyError] = useState<string | null>(null);
 
   // Voice search filter
   const [voiceSearch, setVoiceSearch] = useState('');
@@ -190,11 +191,20 @@ export function PluginConfigPanel({
 
     const relevant = relevantFieldsByPlugin[pluginId] ?? [];
     const relevantErrors = validation.errors.filter((e) => relevant.includes(e.field));
-    if (relevantErrors.length > 0) {
-      const nextErrs: Partial<Record<SettingsFieldKey, string>> = {};
-      for (const e of relevantErrors) nextErrs[e.field] = e.message;
+    const nextErrs: Partial<Record<SettingsFieldKey, string>> = {};
+    for (const e of relevantErrors) nextErrs[e.field] = e.message;
+
+    if (pluginId === 'web' && !draft.browserApiKey.trim()) {
+      nextErrs.browserApiKey = 'Search API Key is required for Web Search.';
+    }
+    if (pluginId === 'todoist' && !draft.todoistApiToken.trim()) {
+      nextErrs.todoistApiToken = 'Todoist API Token is required for Todoist.';
+    }
+
+    const errMessages = Object.values(nextErrs).filter((m): m is string => Boolean(m));
+    if (errMessages.length > 0) {
       setFieldErrors(nextErrs);
-      setBanner({ tone: 'error', text: relevantErrors.map((e) => e.message).join(' ') });
+      setBanner({ tone: 'error', text: errMessages.join(' ') });
       haptic.error();
       return;
     }
@@ -360,7 +370,12 @@ export function PluginConfigPanel({
   // Groq key helpers
   const addGroqKey = async () => {
     const k = newGroqKey.trim();
-    if (!k) return;
+    if (!k) {
+      setGroqKeyError('Enter a Groq API key (e.g. gsk_...) first.');
+      haptic.warning();
+      return;
+    }
+    setGroqKeyError(null);
     if (config.groqApiKeys.includes(k)) {
       setNewGroqKey('');
       return;
@@ -816,6 +831,9 @@ export function PluginConfigPanel({
             <Text style={styles.subTitle}>
               Groq API Keys ({config.groqApiKeys.length} configured)
             </Text>
+            <Text style={[styles.emptyCaption, { marginBottom: spacing.xs }]}>
+              Optional for text translation (uses Google Translate). Required if you want .tr to transcribe replied voice notes.
+            </Text>
             {config.groqApiKeys.length > 0 ? (
               <View style={styles.listGap}>
                 {config.groqApiKeys.map((key, idx) => (
@@ -833,8 +851,12 @@ export function PluginConfigPanel({
             <View style={styles.addKeyRow}>
               <FieldInput
                 value={newGroqKey}
-                onChangeText={setNewGroqKey}
+                onChangeText={(v) => {
+                  setNewGroqKey(v);
+                  if (groqKeyError) setGroqKeyError(null);
+                }}
                 placeholder="gsk_..."
+                error={groqKeyError}
                 secret
                 mono
                 autoCapitalize="none"
@@ -867,10 +889,11 @@ export function PluginConfigPanel({
               autoCapitalize="none"
             />
             <FieldInput
-              label="Search API Key"
+              label="Search API Key (Required)"
               value={draft.browserApiKey}
               onChangeText={(v) => updateField('browserApiKey', v)}
-              placeholder="Secret key"
+              error={fieldErrors.browserApiKey}
+              placeholder="Required API key"
               secret
               mono
               autoCapitalize="none"
@@ -882,9 +905,10 @@ export function PluginConfigPanel({
         {/* TODOIST (.todo) */}
         {pluginId === 'todoist' ? (
           <FieldInput
-            label="Todoist API Token"
+            label="Todoist API Token (Required)"
             value={draft.todoistApiToken}
             onChangeText={(v) => updateField('todoistApiToken', v)}
+            error={fieldErrors.todoistApiToken}
             placeholder="Paste Todoist personal API token"
             secret
             mono

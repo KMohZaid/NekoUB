@@ -278,6 +278,7 @@ export const sudoAndSharePlugin: Plugin = {
   displayName: 'Sudo & Share',
   category: 'Core',
   description: 'Manage sudo, share, per-command grants, and ignored chats.',
+  defaultEnabled: false,
   commands: [
     {
       trigger: 'addsudo',

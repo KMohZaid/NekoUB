@@ -100,6 +100,7 @@ export const sangmataPlugin: Plugin = {
   displayName: 'SangMata',
   category: 'Utility',
   description: "Look up a user's past names and usernames via SangMata.",
+  defaultEnabled: false,
   commands: [
     {
       trigger: 'sg',

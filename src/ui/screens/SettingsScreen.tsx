@@ -329,7 +329,90 @@ export function SettingsScreen(): React.JSX.Element {
 
   const profile = snapshot.account ?? config.accountProfile;
   const activePreset = getPresetOption(config.presetId);
-  const appVersion = Constants.expoConfig?.version ?? '2.1.1';
+  const appVersion = Constants.expoConfig?.version ?? '2.1.2';
+
+  const pendingPermissions = useMemo(() => {
+    const items: Array<{
+      id: string;
+      title: string;
+      desc: string;
+      actionLabel: string;
+      variant: 'secondary' | 'outline';
+      warn: boolean;
+      icon: React.ReactNode;
+      onPress: () => void;
+    }> = [];
+    if (!permissions.allFilesAccess) {
+      items.push({
+        id: 'all_files',
+        title: 'All Files Access',
+        desc: 'Lets .exec & .eval read/write files under /storage/emulated/0 without Permission denied.',
+        actionLabel: 'Allow All Files Access',
+        variant: 'secondary',
+        warn: true,
+        icon: <FolderOpen size={17} color={colors.amber} />,
+        onPress: () => {
+          haptic.light();
+          void requestAllFilesAccess();
+        },
+      });
+    }
+    if (!permissions.mediaAccess) {
+      items.push({
+        id: 'media',
+        title: 'Photos, Videos & Audio',
+        desc: 'Scoped Android media permission for sticker, video & audio plugins.',
+        actionLabel: 'Allow Media Access',
+        variant: 'outline',
+        warn: false,
+        icon: <ImageIcon size={17} color={colors.lavender} />,
+        onPress: () => {
+          haptic.light();
+          void requestMediaPermissions();
+        },
+      });
+    }
+    if (!permissions.notifications) {
+      items.push({
+        id: 'notifications',
+        title: 'Persistent Notifications',
+        desc: 'Displays the live Foreground Service status notification while running.',
+        actionLabel: 'Allow Notifications',
+        variant: 'secondary',
+        warn: true,
+        icon: <Bell size={17} color={colors.amber} />,
+        onPress: () => {
+          haptic.light();
+          void requestNotificationsPermission();
+        },
+      });
+    }
+    if (!permissions.batteryUnrestricted) {
+      items.push({
+        id: 'battery',
+        title: 'Unrestricted Battery',
+        desc: 'Prevents Android Doze from sleeping MTProto sockets in the background.',
+        actionLabel: 'Set Battery Unrestricted',
+        variant: 'secondary',
+        warn: true,
+        icon: <BatteryCharging size={17} color={colors.amber} />,
+        onPress: () => {
+          haptic.light();
+          void requestBatteryExemption();
+        },
+      });
+    }
+    return items;
+  }, [
+    permissions.allFilesAccess,
+    permissions.mediaAccess,
+    permissions.notifications,
+    permissions.batteryUnrestricted,
+    requestAllFilesAccess,
+    requestMediaPermissions,
+    requestNotificationsPermission,
+    requestBatteryExemption,
+  ]);
 
   const handleEnableAccessSharing = async () => {
     await updateConfig({ accessSharingEnabled: true });
@@ -637,210 +720,77 @@ export function SettingsScreen(): React.JSX.Element {
           </Card>
         </View>
 
-        {/* 2. OPTIONAL PERMISSIONS */}
-        <View onLayout={registerSection('permissions')}>
-          <GroupTitle
-            icon={<ShieldCheck size={16} color={colors.mint} />}
-            title="Optional Permissions"
-            right={
-              <StatusPill
-                label={
-                  permissions.allFilesAccess &&
-                  permissions.notifications &&
-                  permissions.batteryUnrestricted
-                    ? 'Ready'
-                    : 'Optional'
-                }
-                tone={
-                  permissions.allFilesAccess &&
-                  permissions.notifications &&
-                  permissions.batteryUnrestricted
-                    ? 'mint'
-                    : 'amber'
-                }
-                compact
-              />
-            }
-          />
-          <Card
-            accent={highlightedSection === 'permissions' ? 'sakura' : 'none'}
-            style={styles.card}
-          >
-            <Text style={styles.helperIntro}>
-              Grant optional Android permissions so .exec, embedded Python .eval, and media plugins can access shared storage without Permission denied.
-            </Text>
-
-            <View style={styles.permRow}>
-              <View
-                style={[
-                  styles.permIconBox,
-                  !permissions.allFilesAccess && styles.permIconBoxWarn,
-                ]}
-              >
-                <FolderOpen
-                  size={17}
-                  color={permissions.allFilesAccess ? colors.mint : colors.amber}
+        {/* 2. OPTIONAL PERMISSIONS (only shown while any permission is not yet granted) */}
+        {pendingPermissions.length > 0 ? (
+          <View onLayout={registerSection('permissions')}>
+            <GroupTitle
+              icon={<ShieldCheck size={16} color={colors.mint} />}
+              title="Optional Permissions"
+              right={
+                <StatusPill
+                  label={`${pendingPermissions.length} pending`}
+                  tone="amber"
+                  compact
                 />
-              </View>
-              <View style={styles.permBody}>
-                <View style={styles.permTitleLine}>
-                  <Text style={styles.permTitle}>All Files Access</Text>
-                  <StatusPill
-                    label={permissions.allFilesAccess ? 'Granted' : 'Off'}
-                    tone={permissions.allFilesAccess ? 'mint' : 'amber'}
-                    compact
-                  />
-                </View>
-                <Text style={styles.permDesc}>
-                  Lets .exec & .eval read/write files under /storage/emulated/0 without Permission denied.
-                </Text>
-                {!permissions.allFilesAccess ? (
-                  <Button
-                    label="Allow All Files Access"
-                    variant="secondary"
-                    compact
-                    onPress={() => {
-                      haptic.light();
-                      void requestAllFilesAccess();
-                    }}
-                    style={styles.permActionBtn}
-                  />
-                ) : null}
-              </View>
-            </View>
-
-            <Divider />
-
-            <View style={styles.permRow}>
-              <View style={styles.permIconBox}>
-                <ImageIcon
-                  size={17}
-                  color={permissions.mediaAccess ? colors.mint : colors.lavender}
-                />
-              </View>
-              <View style={styles.permBody}>
-                <View style={styles.permTitleLine}>
-                  <Text style={styles.permTitle}>Photos, Videos & Audio</Text>
-                  <StatusPill
-                    label={permissions.mediaAccess ? 'Granted' : 'Optional'}
-                    tone={permissions.mediaAccess ? 'mint' : 'muted'}
-                    compact
-                  />
-                </View>
-                <Text style={styles.permDesc}>
-                  Scoped Android media permission for sticker, video & audio plugins.
-                </Text>
-                {!permissions.mediaAccess ? (
-                  <Button
-                    label="Allow Media Access"
-                    variant="outline"
-                    compact
-                    onPress={() => {
-                      haptic.light();
-                      void requestMediaPermissions();
-                    }}
-                    style={styles.permActionBtn}
-                  />
-                ) : null}
-              </View>
-            </View>
-
-            <Divider />
-
-            <View style={styles.permRow}>
-              <View
-                style={[
-                  styles.permIconBox,
-                  !permissions.notifications && styles.permIconBoxWarn,
-                ]}
-              >
-                <Bell
-                  size={17}
-                  color={permissions.notifications ? colors.mint : colors.amber}
-                />
-              </View>
-              <View style={styles.permBody}>
-                <View style={styles.permTitleLine}>
-                  <Text style={styles.permTitle}>Persistent Notifications</Text>
-                  <StatusPill
-                    label={permissions.notifications ? 'Granted' : 'Off'}
-                    tone={permissions.notifications ? 'mint' : 'amber'}
-                    compact
-                  />
-                </View>
-                <Text style={styles.permDesc}>
-                  Displays the live Foreground Service status notification while running.
-                </Text>
-                {!permissions.notifications ? (
-                  <Button
-                    label="Allow Notifications"
-                    variant="secondary"
-                    compact
-                    onPress={() => {
-                      haptic.light();
-                      void requestNotificationsPermission();
-                    }}
-                    style={styles.permActionBtn}
-                  />
-                ) : null}
-              </View>
-            </View>
-
-            <Divider />
-
-            <View style={styles.permRow}>
-              <View
-                style={[
-                  styles.permIconBox,
-                  !permissions.batteryUnrestricted && styles.permIconBoxWarn,
-                ]}
-              >
-                <BatteryCharging
-                  size={17}
-                  color={permissions.batteryUnrestricted ? colors.mint : colors.amber}
-                />
-              </View>
-              <View style={styles.permBody}>
-                <View style={styles.permTitleLine}>
-                  <Text style={styles.permTitle}>Unrestricted Battery</Text>
-                  <StatusPill
-                    label={permissions.batteryUnrestricted ? 'Exempt' : 'Restricted'}
-                    tone={permissions.batteryUnrestricted ? 'mint' : 'amber'}
-                    compact
-                  />
-                </View>
-                <Text style={styles.permDesc}>
-                  Prevents Android Doze from sleeping MTProto sockets in the background.
-                </Text>
-                {!permissions.batteryUnrestricted ? (
-                  <Button
-                    label="Set Battery Unrestricted"
-                    variant="secondary"
-                    compact
-                    onPress={() => {
-                      haptic.light();
-                      void requestBatteryExemption();
-                    }}
-                    style={styles.permActionBtn}
-                  />
-                ) : null}
-              </View>
-            </View>
-
-            <Button
-              label="Open Android App Info"
-              variant="outline"
-              compact
-              icon={<ExternalLink size={13} color={colors.textSecondary} />}
-              onPress={() => {
-                haptic.light();
-                void openAppSettings();
-              }}
-              fullWidth
-              style={{ marginTop: spacing.md }}
+              }
             />
-          </Card>
-        </View>
+            <Card
+              accent={highlightedSection === 'permissions' ? 'sakura' : 'none'}
+              style={styles.card}
+            >
+              <Text style={styles.helperIntro}>
+                Grant optional Android permissions so .exec, embedded Python .eval, and media plugins work without Permission denied. Granted permissions hide automatically.
+              </Text>
+
+              {pendingPermissions.map((item, idx) => (
+                <React.Fragment key={item.id}>
+                  {idx > 0 ? <Divider /> : null}
+                  <View style={styles.permRow}>
+                    <View
+                      style={[
+                        styles.permIconBox,
+                        item.warn && styles.permIconBoxWarn,
+                      ]}
+                    >
+                      {item.icon}
+                    </View>
+                    <View style={styles.permBody}>
+                      <View style={styles.permTitleLine}>
+                        <Text style={styles.permTitle}>{item.title}</Text>
+                        <StatusPill
+                          label={item.warn ? 'Off' : 'Optional'}
+                          tone={item.warn ? 'amber' : 'muted'}
+                          compact
+                        />
+                      </View>
+                      <Text style={styles.permDesc}>{item.desc}</Text>
+                      <Button
+                        label={item.actionLabel}
+                        variant={item.variant}
+                        compact
+                        onPress={item.onPress}
+                        style={styles.permActionBtn}
+                      />
+                    </View>
+                  </View>
+                </React.Fragment>
+              ))}
+
+              <Button
+                label="Open Android App Info"
+                variant="outline"
+                compact
+                icon={<ExternalLink size={13} color={colors.textSecondary} />}
+                onPress={() => {
+                  haptic.light();
+                  void openAppSettings();
+                }}
+                fullWidth
+                style={{ marginTop: spacing.md }}
+              />
+            </Card>
+          </View>
+        ) : null}
 
         {/* 3. SHARING ACCOUNT ACCESS (Hidden Access Tab Gate) */}
         <View>

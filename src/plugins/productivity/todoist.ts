@@ -1235,6 +1235,7 @@ export const todoistPlugin: Plugin = {
   displayName: 'Todoist',
   category: 'Productivity',
   description: 'Create and list Todoist tasks from Telegram messages.',
+  defaultEnabled: false,
   disabledReason(config: NekoConfig): string | null {
     if (!config.todoistApiToken || !config.todoistApiToken.trim()) {
       return 'TODOIST_API_TOKEN is missing';

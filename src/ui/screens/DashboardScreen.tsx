@@ -14,10 +14,10 @@ import {
   AlertTriangle,
   BatteryCharging,
   Bell,
-  ChevronRight,
   Clock,
   Cpu,
   FolderOpen,
+  Image as ImageIcon,
   Layers,
   Play,
   Power,
@@ -101,6 +101,9 @@ export function DashboardScreen({
     reloadPlugins,
     refreshStats,
     requestBatteryExemption,
+    requestAllFilesAccess,
+    requestMediaPermissions,
+    requestNotificationsPermission,
   } = useEngine();
 
   const [toggling, setToggling] = useState(false);
@@ -439,36 +442,93 @@ export function DashboardScreen({
             />
           ) : null}
 
-          <View style={styles.healthDivider} />
+          {!permissions.allFilesAccess ? (
+            <>
+              <View style={styles.healthDivider} />
+              <View style={styles.healthRow}>
+                <View
+                  style={[
+                    styles.healthIconBox,
+                    { backgroundColor: colors.amberSoft, borderColor: colors.amberBorder },
+                  ]}
+                >
+                  <FolderOpen size={18} color={colors.amber} />
+                </View>
+                <View style={styles.healthText}>
+                  <Text style={styles.healthTitle}>All Files Access</Text>
+                  <Text style={styles.healthSub}>
+                    Optional — lets .exec & .eval read/write /storage/emulated/0
+                  </Text>
+                </View>
+                <Button
+                  label="Allow"
+                  variant="secondary"
+                  compact
+                  onPress={() => {
+                    haptic.light();
+                    void requestAllFilesAccess();
+                  }}
+                />
+              </View>
+            </>
+          ) : null}
 
-          <Pressable
-            onPress={() => {
-              haptic.light();
-              onOpenPermissions();
-            }}
-            style={styles.healthRow}
-          >
-            <View style={styles.healthIconBox}>
-              <FolderOpen
-                size={18}
-                color={permissions.allFilesAccess ? colors.mint : colors.lavender}
-              />
-            </View>
-            <View style={styles.healthText}>
-              <Text style={styles.healthTitle}>Optional Permissions</Text>
-              <Text style={styles.healthSub}>
-                {permissions.allFilesAccess
-                  ? 'All Files Access granted for .exec & .eval'
-                  : 'Grant All Files & Media access for .exec & plugins'}
-              </Text>
-            </View>
-            <StatusPill
-              label={permissions.allFilesAccess ? 'Granted' : 'Manage'}
-              tone={permissions.allFilesAccess ? 'mint' : 'lavender'}
-              compact
-            />
-            <ChevronRight size={16} color={colors.textMuted} />
-          </Pressable>
+          {!permissions.mediaAccess ? (
+            <>
+              <View style={styles.healthDivider} />
+              <View style={styles.healthRow}>
+                <View style={styles.healthIconBox}>
+                  <ImageIcon size={18} color={colors.lavender} />
+                </View>
+                <View style={styles.healthText}>
+                  <Text style={styles.healthTitle}>Photos, Videos & Audio</Text>
+                  <Text style={styles.healthSub}>
+                    Optional — scoped media access for sticker & media plugins
+                  </Text>
+                </View>
+                <Button
+                  label="Allow"
+                  variant="outline"
+                  compact
+                  onPress={() => {
+                    haptic.light();
+                    void requestMediaPermissions();
+                  }}
+                />
+              </View>
+            </>
+          ) : null}
+
+          {!permissions.notifications ? (
+            <>
+              <View style={styles.healthDivider} />
+              <View style={styles.healthRow}>
+                <View
+                  style={[
+                    styles.healthIconBox,
+                    { backgroundColor: colors.amberSoft, borderColor: colors.amberBorder },
+                  ]}
+                >
+                  <Bell size={18} color={colors.amber} />
+                </View>
+                <View style={styles.healthText}>
+                  <Text style={styles.healthTitle}>Notifications Permission</Text>
+                  <Text style={styles.healthSub}>
+                    Shows persistent Foreground Service status notification
+                  </Text>
+                </View>
+                <Button
+                  label="Allow"
+                  variant="secondary"
+                  compact
+                  onPress={() => {
+                    haptic.light();
+                    void requestNotificationsPermission();
+                  }}
+                />
+              </View>
+            </>
+          ) : null}
         </Card>
 
         {/* Quick Stats 2x2 Grid */}

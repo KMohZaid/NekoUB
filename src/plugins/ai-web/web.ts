@@ -312,6 +312,13 @@ export const webPlugin: Plugin = {
   displayName: 'Web Search',
   category: 'AI & Tools',
   description: 'Search the web and read pages.',
+  defaultEnabled: false,
+  disabledReason(config) {
+    if (!config.browserApiKey || !config.browserApiKey.trim()) {
+      return 'Search API Key is required in Plugin Configuration';
+    }
+    return null;
+  },
 
   onDisable(): void {
     resetWebState();

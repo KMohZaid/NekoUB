@@ -143,6 +143,7 @@ export const spamPlugin: Plugin = {
   displayName: 'Spam',
   category: 'Fun / Spam',
   description: 'Send repeated messages with delay, auto-delete, and count controls.',
+  defaultEnabled: false,
   onDisable() {
     stopAllSpams();
   },

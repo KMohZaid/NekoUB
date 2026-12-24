@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MessageEventContext } from '../../src/engine/types';
+import { DEFAULT_NEKO_CONFIG, type MessageEventContext } from '../../src/engine/types';
 import {
   HttpStatusError,
   USER_AGENT,
@@ -276,10 +276,14 @@ describe('webPlugin', () => {
     vi.restoreAllMocks();
   });
 
-  it('matches frozen plugin metadata and marks all commands ownerOnly without disabledReason', () => {
+  it('matches frozen plugin metadata and marks all commands ownerOnly with browserApiKey disabledReason', () => {
     expect(webPlugin.id).toBe('web');
     expect(webPlugin.category).toBe('AI & Tools');
-    expect(webPlugin.disabledReason).toBeUndefined();
+    expect(webPlugin.defaultEnabled).toBe(false);
+    expect(webPlugin.disabledReason?.(DEFAULT_NEKO_CONFIG)).toBeTruthy();
+    expect(
+      webPlugin.disabledReason?.({ ...DEFAULT_NEKO_CONFIG, browserApiKey: 'test-key' }),
+    ).toBeNull();
 
     const triggers = webPlugin.commands.map((c) => c.trigger);
     expect(triggers).toEqual(['web', 'next', 'prev', 'open', 'read']);

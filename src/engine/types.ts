@@ -484,6 +484,12 @@ export const DEFAULT_NEKO_CONFIG: NekoConfig = {
 
   enabledPlugins: {
     demo: false,
+    automessages: false,
+    sangmata: false,
+    sudo_and_share: false,
+    spam: false,
+    todoist: false,
+    web: false,
   },
 
   aiProviders: [],

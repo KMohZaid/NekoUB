@@ -928,6 +928,7 @@ export const automessagesPlugin: Plugin = {
   displayName: 'Automessages',
   category: 'Automations',
   description: 'Per-chat keyword and scheduled automated messages.',
+  defaultEnabled: false,
   commands: [
     {
       trigger: 'am',

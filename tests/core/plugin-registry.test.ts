@@ -56,19 +56,28 @@ describe('Public plugin registry integration', () => {
     }
   });
 
-  it('registers all 24 plugins into PluginManager and keeps demo disabled by default', () => {
+  it('registers all 24 plugins into PluginManager and keeps opt-in plugins disabled by default', () => {
     const manager = new PluginManager(stubEngine, noopNativeBridge);
     const plugins = getAllPublicPlugins();
     manager.registerAll(plugins);
 
     expect(manager.getTotalCount()).toBe(24);
 
-    const infos = manager.getRuntimeInfos(DEFAULT_NEKO_CONFIG);
-    const demo = infos.find((p) => p.id === 'demo');
-    expect(demo).toBeDefined();
-    expect(demo?.enabled).toBe(false);
+    const expectedDisabled = new Set([
+      'demo',
+      'automessages',
+      'sangmata',
+      'sudo_and_share',
+      'spam',
+      'todoist',
+      'web',
+    ]);
 
-    const nonDemo = infos.filter((p) => p.id !== 'demo');
-    expect(nonDemo.every((p) => p.enabled)).toBe(true);
+    const infos = manager.getRuntimeInfos(DEFAULT_NEKO_CONFIG);
+    for (const info of infos) {
+      expect(info.enabled, `Unexpected default enabled state for ${info.id}`).toBe(
+        !expectedDisabled.has(info.id),
+      );
+    }
   });
 });
