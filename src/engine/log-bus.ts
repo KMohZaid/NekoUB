@@ -7,7 +7,7 @@ const LEVEL_WEIGHT: Record<LogLevel, number> = {
   ERROR: 40,
 };
 
-const MAX_RING_BUFFER = 500;
+const MAX_RING_BUFFER = 1000;
 const MAX_TG_BUFFER = 2000;
 const MAX_LINE_LEN = 3000;
 const MAX_TG_MESSAGE = 3500;
@@ -56,6 +56,8 @@ export class LogBus {
   private readonly entries: LogEntry[] = [];
   private readonly subscribers = new Set<(entries: LogEntry[]) => void>();
   private notifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private onPersistEmit: ((entry: LogEntry) => void) | null = null;
+  private onPersistClear: (() => void) | null = null;
 
   // Telegram log forwarding state
   private tgChatId = 0;
@@ -66,6 +68,42 @@ export class LogBus {
   private tgPollTimer: ReturnType<typeof setInterval> | null = null;
   private tgClientProvider: (() => NekoClient | null) | null = null;
   private startupReason: 'started' | 'restarted' | 'device rebooted' = 'started';
+
+  setPersistence(hooks: {
+    onEmit?: (entry: LogEntry) => void;
+    onClear?: () => void;
+  }): void {
+    this.onPersistEmit = hooks.onEmit ?? null;
+    this.onPersistClear = hooks.onClear ?? null;
+  }
+
+  /**
+   * Prepend persisted historical entries loaded from SQLite before any live
+   * entries emitted during early boot, without triggering re-persistence.
+   */
+  hydrate(persisted: readonly LogEntry[]): void {
+    if (persisted.length === 0) return;
+    let maxId = this.nextId - 1;
+    for (const item of persisted) {
+      if (item.id > maxId) maxId = item.id;
+    }
+
+    // Re-index any live entries emitted before hydration so IDs stay strictly increasing
+    const liveEntries = this.entries.map((entry, idx) => ({
+      ...entry,
+      id: maxId + 1 + idx,
+    }));
+    this.nextId = maxId + 1 + liveEntries.length;
+
+    const merged = [...persisted, ...liveEntries];
+    this.entries.length = 0;
+    if (merged.length > MAX_RING_BUFFER) {
+      this.entries.push(...merged.slice(merged.length - MAX_RING_BUFFER));
+    } else {
+      this.entries.push(...merged);
+    }
+    this.flushNotifyNow();
+  }
 
   emit(level: LogLevel, logger: string, message: string, meta?: Record<string, unknown>): void {
     const entry: LogEntry = {
@@ -82,6 +120,12 @@ export class LogBus {
       this.entries.splice(0, this.entries.length - MAX_RING_BUFFER);
     }
 
+    try {
+      this.onPersistEmit?.(entry);
+    } catch {
+      // Never allow storage persistence errors to disrupt logging
+    }
+
     this.scheduleNotify();
     this.enqueueForTelegram(entry);
   }
@@ -93,6 +137,11 @@ export class LogBus {
 
   clear(): void {
     this.entries.length = 0;
+    try {
+      this.onPersistClear?.();
+    } catch {
+      // Ignore persistence clear errors
+    }
     this.flushNotifyNow();
   }
 

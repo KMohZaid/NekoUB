@@ -40,6 +40,7 @@ import { useEngine } from '../context/EngineContext';
 import {
   Button,
   Card,
+  HoldToConfirmButton,
   ModalSheet,
   SectionHeader,
   StatusPill,
@@ -115,6 +116,7 @@ export function DashboardScreen({
     requestAllFilesAccess,
     requestMediaPermissions,
     requestNotificationsPermission,
+    checkForUpdatesNow,
     downloadAndInstallUpdate,
     cancelUpdateDownload,
     installDownloadedUpdate,
@@ -124,6 +126,7 @@ export function DashboardScreen({
   const [reloading, setReloading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const [manualUpdateChecked, setManualUpdateChecked] = useState(false);
   const [liveUptimeMs, setLiveUptimeMs] = useState(snapshot.uptimeMs);
 
   // Tick live uptime smoothly every 1s only while running
@@ -292,28 +295,61 @@ export function DashboardScreen({
           </View>
 
           {snapshot.state === 'running' || snapshot.state === 'reconnecting' ? (
-            <View style={styles.secondaryActions}>
-              <Button
-                label="Reconnect"
-                variant="outline"
-                compact
-                icon={<RefreshCw size={13} color={colors.textSecondary} />}
-                onPress={() => {
-                  void reconnectEngine();
-                }}
-                style={{ flex: 1 }}
-              />
-              <Button
-                label="Reload Plugins"
-                variant="secondary"
-                compact
-                loading={reloading}
-                icon={<Zap size={13} color={colors.lavender} />}
-                onPress={handleReload}
-                style={{ flex: 1 }}
-              />
-            </View>
+            <>
+              <View style={styles.secondaryActions}>
+                <HoldToConfirmButton
+                  label="Reconnect (3s)"
+                  holdingLabel="Reconnecting..."
+                  durationMs={3_000}
+                  tone="amber"
+                  compact
+                  icon={<RefreshCw size={13} color={colors.amber} />}
+                  onConfirm={async () => {
+                    await reconnectEngine();
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <HoldToConfirmButton
+                  label={reloading ? 'Reloading...' : 'Reload Plugins (3s)'}
+                  holdingLabel="Reloading..."
+                  durationMs={3_000}
+                  tone="lavender"
+                  compact
+                  disabled={reloading}
+                  icon={<Zap size={13} color={colors.lavender} />}
+                  onConfirm={handleReload}
+                  style={{ flex: 1 }}
+                />
+              </View>
+              <Text style={styles.holdActionHint}>
+                Hold for 3s to confirm — reconnecting or reloading plugins can interrupt ongoing commands and tasks.
+              </Text>
+            </>
           ) : null}
+
+          <View style={styles.homeUpdateCheckRow}>
+            <Button
+              label={
+                appUpdate.checking
+                  ? 'Checking for Updates...'
+                  : appUpdate.availableManifest
+                    ? `Update v${appUpdate.availableManifest.versionName} Available`
+                    : manualUpdateChecked
+                      ? `Up to date${appUpdate.installedVersionName ? ` (v${appUpdate.installedVersionName})` : ''} • Check Again`
+                      : 'Check for Updates'
+              }
+              variant="outline"
+              compact
+              loading={appUpdate.checking}
+              icon={<ArrowDownToLine size={13} color={colors.textSecondary} />}
+              onPress={() => {
+                haptic.light();
+                setManualUpdateChecked(true);
+                void checkForUpdatesNow();
+              }}
+              fullWidth
+            />
+          </View>
         </Card>
 
         {/* In-App Update Card (shown between Start/Stop Hero and Background Health) */}
@@ -959,6 +995,15 @@ const styles = StyleSheet.create({
   secondaryActions: {
     flexDirection: 'row',
     gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  holdActionHint: {
+    fontSize: 11.5,
+    color: colors.textMuted,
+    lineHeight: 16,
+    marginTop: spacing.xs + 2,
+  },
+  homeUpdateCheckRow: {
     marginTop: spacing.sm,
   },
   updateCard: {

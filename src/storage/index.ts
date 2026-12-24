@@ -13,6 +13,7 @@ import {
   type SecretKvBackend,
 } from './settings-store';
 import { SqliteStickerIndexStore } from './sticker-index-store';
+import { SqliteTelemetryStore } from './telemetry-store';
 
 export {
   InMemoryKvBackend,
@@ -22,6 +23,7 @@ export {
   SqliteAutomationsStore,
   SqlitePlainKvBackend,
   SqliteStickerIndexStore,
+  SqliteTelemetryStore,
   createExpoSecureStoreBackend,
   deriveStickersetBase,
   openNekoDatabase,
@@ -46,6 +48,7 @@ export function createMobileStoresSync(dbName = 'nekoub.db'): {
     automations: new SqliteAutomationsStore(db),
     ai: new SqliteAiStore(db),
     stickerIndex: new SqliteStickerIndexStore(db),
+    telemetry: new SqliteTelemetryStore(db),
   };
 
   return { db, stores };

@@ -65,6 +65,8 @@ export class NekoEngine implements INekoEngine {
   private serviceActionUnsub: (() => void) | null = null;
   private dialogsWarmupTimer: ReturnType<typeof setTimeout> | null = null;
   private startPromise: Promise<void> | null = null;
+  private telemetryHydrated = false;
+  private telemetryHydratePromise: Promise<void> | null = null;
 
   readonly stores: INekoStores;
   readonly native: INekoNativeBridge;
@@ -82,6 +84,55 @@ export class NekoEngine implements INekoEngine {
       }
       this.emitSnapshot();
     });
+
+    if (this.stores.telemetry) {
+      const telemetry = this.stores.telemetry;
+      this.logBus.setPersistence({
+        onEmit: (entry) => {
+          void telemetry
+            .appendLog({
+              timestamp: entry.timestamp,
+              level: entry.level,
+              logger: entry.logger,
+              message: entry.message,
+              meta: entry.meta,
+            })
+            .catch(() => {});
+        },
+        onClear: () => {
+          void telemetry.clearLogs().catch(() => {});
+        },
+      });
+      void this.hydrateTelemetry();
+    }
+  }
+
+  async hydrateTelemetry(): Promise<void> {
+    if (this.telemetryHydrated || !this.stores.telemetry) return;
+    if (this.telemetryHydratePromise) return this.telemetryHydratePromise;
+
+    const telemetry = this.stores.telemetry;
+    this.telemetryHydratePromise = (async () => {
+      try {
+        const [savedLogs, savedCommands] = await Promise.all([
+          telemetry.loadRecentLogs(1000).catch(() => []),
+          telemetry.getCommandsExecuted().catch(() => 0),
+        ]);
+        if (savedLogs.length > 0) {
+          this.logBus.hydrate(savedLogs);
+        }
+        if (savedCommands > 0) {
+          this.commandsExecuted += savedCommands;
+          void telemetry.setCommandsExecuted(this.commandsExecuted).catch(() => {});
+          this.emitSnapshot();
+        }
+      } finally {
+        this.telemetryHydrated = true;
+        this.telemetryHydratePromise = null;
+      }
+    })();
+
+    return this.telemetryHydratePromise;
   }
 
   get state(): EngineState {
@@ -138,6 +189,7 @@ export class NekoEngine implements INekoEngine {
     this.emitSnapshot();
 
     try {
+      await this.hydrateTelemetry();
       const config = await this.stores.settings.load();
       if (!config.sessionString.trim()) {
         throw new Error('No Telegram session configured. Please sign in first.');
@@ -503,6 +555,7 @@ export class NekoEngine implements INekoEngine {
       );
       if (dispatched) {
         this.commandsExecuted += 1;
+        void this.stores.telemetry?.setCommandsExecuted(this.commandsExecuted).catch(() => {});
         this.emitSnapshot();
       }
     } catch (err) {

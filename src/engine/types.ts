@@ -1090,12 +1090,21 @@ export interface EngineSnapshot {
   plugins: PluginRuntimeInfo[];
 }
 
+export interface TelemetryStore {
+  loadRecentLogs(limit?: number): Promise<LogEntry[]>;
+  appendLog(entry: Omit<LogEntry, 'id'>): Promise<void>;
+  clearLogs(): Promise<void>;
+  getCommandsExecuted(): Promise<number>;
+  setCommandsExecuted(count: number): Promise<void>;
+}
+
 export interface INekoStores {
   access: AccessStore;
   settings: SettingsStore;
   automations: AutomationsStore;
   ai: AiStore;
   stickerIndex: StickerIndexStore;
+  telemetry?: TelemetryStore;
 }
 
 export interface INekoEngine {
@@ -1126,6 +1135,7 @@ export interface INekoEngine {
   killAllTasks(): Promise<RunningTaskEntry[]>;
 
   // Logs
+  hydrateTelemetry?(): Promise<void>;
   log(level: LogLevel, logger: string, message: string, meta?: Record<string, unknown>): void;
   getRecentLogs(limit?: number): LogEntry[];
   clearLogs(): void;

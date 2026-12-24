@@ -10,6 +10,7 @@ interface HoldToConfirmButtonProps {
   durationMs: number;
   tone?: HoldButtonTone;
   icon?: React.ReactNode;
+  compact?: boolean;
   disabled?: boolean;
   onConfirm: () => void | Promise<void>;
   style?: ViewStyle;
@@ -55,6 +56,7 @@ export function HoldToConfirmButton({
   durationMs,
   tone = 'amber',
   icon,
+  compact = false,
   disabled = false,
   onConfirm,
   style,
@@ -131,6 +133,7 @@ export function HoldToConfirmButton({
       onPressOut={handlePressOut}
       style={[
         styles.button,
+        compact && styles.buttonCompact,
         {
           backgroundColor: palette.bg,
           borderColor: palette.border,
@@ -157,7 +160,10 @@ export function HoldToConfirmButton({
 
       <View style={styles.content}>
         {icon}
-        <Text style={[styles.label, { color: palette.text }]} numberOfLines={1}>
+        <Text
+          style={[styles.label, compact && styles.labelCompact, { color: palette.text }]}
+          numberOfLines={1}
+        >
           {holding
             ? `${holdingLabel ?? 'Keep holding...'} (${remainingSec.toFixed(1)}s)`
             : label}
@@ -179,6 +185,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
   },
+  buttonCompact: {
+    minHeight: 38,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 7,
+  },
   progressFill: {
     position: 'absolute',
     left: 0,
@@ -189,11 +200,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
     zIndex: 1,
   },
   label: {
     fontSize: 13.5,
     fontWeight: '700',
+  },
+  labelCompact: {
+    fontSize: 12.5,
   },
 });

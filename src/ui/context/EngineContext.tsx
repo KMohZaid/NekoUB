@@ -42,7 +42,7 @@ import type { SettingsSectionId } from '../constants/presets';
 
 const SNAPSHOT_THROTTLE_MS = 120;
 const LOGS_THROTTLE_MS = 150;
-const MAX_UI_LOGS = 500;
+const MAX_UI_LOGS = 1000;
 
 export interface DashboardStats {
   indexedStickers: number;
@@ -333,6 +333,7 @@ export function EngineProvider({
           engine.state !== 'stopped' && engine.stores.settings.get().sessionString.trim()
             ? engine.stores.settings.get()
             : await engine.stores.settings.load();
+        await engine.hydrateTelemetry?.().catch(() => {});
         if (!mounted) return;
         setConfig(loaded);
         setSnapshot(engine.getSnapshot());

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react-native';
 import type { LogEntry, LogLevel } from '../../engine/types';
 import { useEngine } from '../context/EngineContext';
-import { Button } from '../components';
+import { Button, HoldToConfirmButton } from '../components';
 import {
   colors,
   fontMono,
@@ -162,14 +162,24 @@ export function LogsScreen(): React.JSX.Element {
             }
             onPress={handleCopy}
           />
-          <Button
-            label="Clear"
-            variant="danger"
-            compact
-            icon={<Trash2 size={14} color={colors.coral} />}
-            onPress={handleClear}
-          />
         </View>
+      </View>
+
+      {/* Persistent Logs + 10s Hold-to-Clear Guard */}
+      <View style={styles.clearGuardWrap}>
+        <HoldToConfirmButton
+          label="Hold 10s to Clear Logs"
+          holdingLabel="Clearing logs..."
+          durationMs={10_000}
+          tone="coral"
+          compact
+          disabled={logs.length === 0}
+          icon={<Trash2 size={14} color={colors.coral} />}
+          onConfirm={handleClear}
+        />
+        <Text style={styles.clearGuardNote}>
+          Logs are persisted across restarts and app updates. A 10-second hold prevents accidental clearing because older logs help diagnose why commands or background tasks failed.
+        </Text>
       </View>
 
       {/* Privacy Warning Banner */}
@@ -324,6 +334,16 @@ const styles = StyleSheet.create({
     color: colors.sakura,
     fontWeight: '700',
     textDecorationLine: 'underline',
+  },
+  clearGuardWrap: {
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.md,
+    gap: spacing.xs,
+  },
+  clearGuardNote: {
+    fontSize: 11.5,
+    color: colors.textMuted,
+    lineHeight: 16,
   },
   searchWrap: {
     flexDirection: 'row',

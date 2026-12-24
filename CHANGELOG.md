@@ -2,6 +2,15 @@
 
 All notable changes to **NekoUB (Android)** are documented in this file.
 
+## [3.0.1] - 2026-12-24
+- Persisted engine logs (`engine_logs` table) and `Commands Handled` count in SQLite so older logs and command stats survive stops, restarts, and app updates until manually cleared
+- Protected Clear Logs with a 10-second hold-to-confirm button and an explanatory note so diagnostic logs are never cleared accidentally
+- Protected Reconnect and Reload Plugins on Home with 3-second hold-to-confirm buttons and a warning that they can interrupt ongoing tasks
+- Added a quick Check for Updates button directly on the Home screen below Reconnect / Reload Plugins
+
+## [3.0.0] - 2026-12-24
+- NekoUB v3.0.0 release build for in-app auto-updater verification
+
 ## [2.2.1] - 2026-12-24
 - Added in-app auto-updater powered by the `release-metadata` branch (`latest.json` via GitHub Raw) with ABI-matched APK selection
 - Added Update Available card on the Home screen (between Start/Stop and Background Health) with live download progress bar, SHA-256 verification, View Changelog modal, and Android FileProvider installer intent

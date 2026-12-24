@@ -133,6 +133,15 @@ CREATE INDEX IF NOT EXISTS stickers_media ON sticker_items(mime_type, size, is_v
 CREATE INDEX IF NOT EXISTS stickers_fingerprint ON sticker_items(fingerprint_kind, fingerprint);
 CREATE INDEX IF NOT EXISTS stickers_pack_media
   ON sticker_items(pack_id, is_video, verified, mime_type, size);
+
+CREATE TABLE IF NOT EXISTS engine_logs (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  timestamp INTEGER NOT NULL,
+  level     TEXT NOT NULL,
+  logger    TEXT NOT NULL,
+  message   TEXT NOT NULL,
+  meta_json TEXT
+);
 `;
 
 function isStaleNativeDbError(err: unknown): boolean {
