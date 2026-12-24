@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
-  "versionName": "3.0.0",
-  "versionCode": 30000,
-  "tag": "v3.0.0",
-  "publishedAt": "2026-12-24T23:34:37.501Z",
-  "releaseUrl": "https://github.com/KMohZaid/NekoUB/releases/tag/v3.0.0",
+  "versionName": "3.0.1",
+  "versionCode": 30001,
+  "tag": "v3.0.1",
+  "publishedAt": "2026-12-24T23:51:12.287Z",
+  "releaseUrl": "https://github.com/KMohZaid/NekoUB/releases/tag/v3.0.1",
   "certSha256": "d6fc9da51aab743e5cc613f0dd906310b0e2b4ba3c05b8e8658e75b1c1511a7d",
-  "changelog": "- NekoUB v3.0.0 release build for in-app auto-updater verification\n- Full React Native Android userbot with embedded Python 3.12, direct TCP MTProto, and FFmpeg sticker/voice pipeline\n- Verified automatic update download, SHA-256 integrity check, FileProvider install, and post-install APK cleanup",
+  "changelog": "- Persisted engine logs (`engine_logs` table) and `Commands Handled` count in SQLite so older logs and command stats survive stops, restarts, and app updates until manually cleared\n- Protected Clear Logs with a 10-second hold-to-confirm button and an explanatory note so diagnostic logs are never cleared accidentally\n- Protected Reconnect and Reload Plugins on Home with 3-second hold-to-confirm buttons and a warning that they can interrupt ongoing tasks\n- Added a quick Check for Updates button directly on the Home screen below Reconnect / Reload Plugins",
   "apks": {
     "arm64-v8a": {
-      "fileName": "NekoUB-v3.0.0-arm64-release.apk",
-      "url": "https://github.com/KMohZaid/NekoUB/releases/download/v3.0.0/NekoUB-v3.0.0-arm64-release.apk",
-      "sha256": "f655bb69724633af5d98019328bf32a8b1f7aa8819dded42a885daa1d0a084c2",
-      "sizeBytes": 45498596
+      "fileName": "NekoUB-v3.0.1-arm64-release.apk",
+      "url": "https://github.com/KMohZaid/NekoUB/releases/download/v3.0.1/NekoUB-v3.0.1-arm64-release.apk",
+      "sha256": "842805670275770a5df7dc5ce2d7c9c09a470b8cfeff9bbb9f5313e8f17e94ae",
+      "sizeBytes": 45501428
     }
   }
 }
