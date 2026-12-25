@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import {
+  BookOpenCheck,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -127,15 +128,28 @@ export function UsageNoticeModal({
               </View>
             </View>
 
-            {/* Point 2: Responsibility */}
+            {/* Point 2: Verify rules & ask admins */}
+            <View style={styles.pointCard}>
+              <View style={[styles.pointIcon, { backgroundColor: colors.amberSoft }]}>
+                <BookOpenCheck size={15} color={colors.amber} />
+              </View>
+              <View style={styles.pointBody}>
+                <Text style={styles.pointTitle}>Check group rules &amp; verify with admins first</Text>
+                <Text style={styles.pointText}>
+                  Please ask the group chat admin or read their rules to ensure there are no restrictions stating that botted accounts, userbots, scripts, or automation are prohibited. If it&apos;s stated or they say it&apos;s not allowed, do not use it — always verify with them before using it.
+                </Text>
+              </View>
+            </View>
+
+            {/* Point 3: Responsibility */}
             <View style={styles.pointCard}>
               <View style={[styles.pointIcon, { backgroundColor: colors.coralSoft }]}>
                 <ShieldAlert size={15} color={colors.coral} />
               </View>
               <View style={styles.pointBody}>
-                <Text style={styles.pointTitle}>Use only where userbots are allowed</Text>
+                <Text style={styles.pointTitle}>Use at your own responsibility</Text>
                 <Text style={styles.pointText}>
-                  Only use commands in chats and groups that permit userbots. If your account is restricted or banned for using NekoUB where it isn&apos;t allowed, neither NekoUB nor the developer holds any responsibility.
+                  If your account is restricted or banned for using NekoUB where it isn&apos;t allowed, neither NekoUB nor the developer holds any responsibility.
                 </Text>
               </View>
             </View>
