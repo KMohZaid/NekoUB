@@ -45,6 +45,12 @@ export {
   type AuthorizeCommandParams,
 } from './access-policy';
 export {
+  hashPluginPassphrase,
+  isPluginUnlocked,
+  verifyAccessSharingPassphrase,
+  verifyPluginPassphrase,
+} from './plugin-lock';
+export {
   RESTRICTED_CHAT_ALLOWED_COMMANDS,
   RESTRICTED_CHAT_IDS,
   buildTelegramChatDeepLinks,

@@ -27,3 +27,11 @@ export function isPluginUnlocked(
 ): boolean {
   return Boolean(config.unlockedPlugins?.[pluginId]);
 }
+
+/** Verify the Sharing Account Access passphrase against the build-time SHA-256 digest. */
+export function verifyAccessSharingPassphrase(
+  candidate: string,
+  expectedHash: string | null | undefined,
+): boolean {
+  return verifyPluginPassphrase(candidate, expectedHash);
+}

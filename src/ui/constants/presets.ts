@@ -709,7 +709,6 @@ const EXPORTABLE_BOOLEAN_KEYS = [
   'autoStartOnBoot',
   'aggressiveKeepAlive',
   'allowShellExec',
-  'accessSharingEnabled',
   'kangAlwaysShow',
   'kangIgnoreDuplicates',
 ] as const;

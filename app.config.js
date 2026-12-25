@@ -40,6 +40,10 @@ module.exports = () => {
   const restrictedChatsPassphraseHash = restrictedChatsPassphrase
     ? crypto.createHash('sha256').update(restrictedChatsPassphrase, 'utf8').digest('hex')
     : '';
+  const accessSharingPassphrase = readEnvFallback('NEKOUB_ACCESS_SHARING_PASSPHRASE').trim();
+  const accessSharingPassphraseHash = accessSharingPassphrase
+    ? crypto.createHash('sha256').update(accessSharingPassphrase, 'utf8').digest('hex')
+    : '';
 
   return {
     ...base.expo,
@@ -47,6 +51,7 @@ module.exports = () => {
       ...(base.expo.extra || {}),
       lockedPluginPassphraseHash,
       restrictedChatsPassphraseHash,
+      accessSharingPassphraseHash,
     },
   };
 };

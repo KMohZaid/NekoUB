@@ -27,18 +27,16 @@ const DEVELOPER_ID = '866874030';
 const DEVELOPER_TG_DEEP_LINK = 'tg://resolve?domain=SaudagarAli';
 const DEVELOPER_TG_WEB_LINK = 'https://t.me/SaudagarAli';
 
-const READ_DELAY_SECONDS = 5;
+const READ_DELAY_SECONDS = 30;
 
 export interface UsageNoticeModalProps {
   visible: boolean;
   onAccept: () => Promise<void> | void;
-  onRemindLater: () => void;
 }
 
 export function UsageNoticeModal({
   visible,
   onAccept,
-  onRemindLater,
 }: UsageNoticeModalProps): React.JSX.Element {
   const [secondsLeft, setSecondsLeft] = useState(READ_DELAY_SECONDS);
   const [accepting, setAccepting] = useState(false);
@@ -82,11 +80,6 @@ export function UsageNoticeModal({
     }
   };
 
-  const handleRemindLater = () => {
-    haptic.selection();
-    onRemindLater();
-  };
-
   const canAccept = secondsLeft <= 0;
 
   return (
@@ -95,7 +88,9 @@ export function UsageNoticeModal({
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={handleRemindLater}
+      onRequestClose={() => {
+        // Must wait 30s and explicitly accept before dismissing
+      }}
     >
       <View style={styles.backdrop}>
         <View style={styles.dialog}>
@@ -198,7 +193,7 @@ export function UsageNoticeModal({
               label={
                 canAccept
                   ? 'Accept & Continue'
-                  : `Take a moment to read (${secondsLeft}s)`
+                  : `Please read carefully (${secondsLeft}s)`
               }
               variant="primary"
               disabled={!canAccept}
@@ -211,13 +206,6 @@ export function UsageNoticeModal({
                 )
               }
               onPress={handleAccept}
-              fullWidth
-            />
-            <Button
-              label="Remind Me Later"
-              variant="outline"
-              compact
-              onPress={handleRemindLater}
               fullWidth
             />
           </View>

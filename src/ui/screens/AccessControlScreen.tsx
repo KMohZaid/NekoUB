@@ -290,12 +290,12 @@ export function AccessControlScreen(): React.JSX.Element {
       <View style={styles.securityBanner}>
         <AlertTriangle size={17} color={colors.coral} style={{ marginTop: 1 }} />
         <View style={{ flex: 1 }}>
-          <Text style={styles.securityBannerTitle}>Account Access Warning</Text>
+          <Text style={styles.securityBannerTitle}>High Risk — Account Access Sharing</Text>
           <Text style={styles.securityBannerText}>
-            Users added here can execute commands through your Telegram account:
-            {'\n'}• Sudoers: near-full control (including .eval Python & .exec shell if enabled, reading/sending/deleting messages).
-            {'\n'}• Share Users & Grants: run delegated commands as your account.
-            {'\n'}Only grant access to people you completely trust.
+            Sharing account access is risky: anyone added here can execute commands directly through your Telegram account:
+            {'\n'}• Sudoers: near-full control (including .eval Python &amp; .exec shell if enabled, plus reading, sending, and deleting messages).
+            {'\n'}• Share Users &amp; Grants: run delegated commands as your account.
+            {'\n'}Share ONLY with people you completely trust, and always prefer limited access (specific Grants or Share) instead of full Sudo.
           </Text>
         </View>
       </View>

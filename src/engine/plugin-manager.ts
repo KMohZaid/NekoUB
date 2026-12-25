@@ -85,6 +85,9 @@ export class PluginManager {
   }
 
   isPluginConfiguredEnabled(plugin: Plugin, config: NekoConfig): boolean {
+    if (plugin.requiresAccessSharing && !config.accessSharingUnlocked) {
+      return false;
+    }
     if (plugin.locked && !config.unlockedPlugins?.[plugin.id]) {
       return false;
     }
@@ -168,7 +171,9 @@ export class PluginManager {
 
   getRuntimeInfos(config: NekoConfig): PluginRuntimeInfo[] {
     return Array.from(this.entries.values()).map((entry) => {
-      const locked = Boolean(entry.plugin.locked && !config.unlockedPlugins?.[entry.plugin.id]);
+      const hidden = Boolean(entry.plugin.requiresAccessSharing && !config.accessSharingUnlocked);
+      const locked =
+        hidden || Boolean(entry.plugin.locked && !config.unlockedPlugins?.[entry.plugin.id]);
       return {
         id: entry.plugin.id,
         displayName: entry.plugin.displayName ?? entry.plugin.id,
@@ -176,8 +181,13 @@ export class PluginManager {
         description: entry.plugin.description,
         enabled: locked ? false : this.isPluginConfiguredEnabled(entry.plugin, config),
         locked,
+        hidden,
         status: locked ? 'disabled' : entry.status,
-        note: locked ? 'Locked — passphrase required to unlock' : entry.note,
+        note: hidden
+          ? 'Hidden — unlock Sharing Account Access in Settings'
+          : locked
+            ? 'Locked — passphrase required to unlock'
+            : entry.note,
         commandCount: entry.plugin.commands.length,
         triggers: entry.plugin.commands.map((c) => c.trigger),
       };
@@ -366,6 +376,12 @@ export class PluginManager {
     }
 
     const effectiveUserId = isOwnerMsg && ownerId !== null ? ownerId : senderId;
+
+    // When Sharing Account Access is locked, block all delegated (non-owner) commands silently.
+    if (!config.accessSharingUnlocked && !isOwnerMsg) {
+      return false;
+    }
+
     const decision = await authorizeCommand({
       store: this.engine.stores.access,
       userId: effectiveUserId,

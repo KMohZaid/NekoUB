@@ -71,24 +71,25 @@ export function AppNavigator(): React.JSX.Element {
     jumpToSettingsSection,
     usageNoticeVisible,
     acceptUsageNotice,
-    remindUsageNoticeLater,
   } = useEngine();
   const [activeTab, setActiveTab] = useState<MainTabId>('Home');
   const insets = useSafeAreaInsets();
 
+  const accessTabVisible = Boolean(config.accessSharingUnlocked && config.accessSharingEnabled);
+
   const visibleTabs = useMemo(
     () =>
-      config.accessSharingEnabled
+      accessTabVisible
         ? MAIN_TABS
         : MAIN_TABS.filter((tab) => tab.id !== 'Access'),
-    [config.accessSharingEnabled],
+    [accessTabVisible],
   );
 
   useEffect(() => {
-    if (!config.accessSharingEnabled && activeTab === 'Access') {
+    if (!accessTabVisible && activeTab === 'Access') {
       setActiveTab('Home');
     }
-  }, [config.accessSharingEnabled, activeTab]);
+  }, [accessTabVisible, activeTab]);
 
   const handleConfigureSection = useCallback(
     (section: SettingsSectionId) => {
@@ -185,7 +186,6 @@ export function AppNavigator(): React.JSX.Element {
       <UsageNoticeModal
         visible={usageNoticeVisible}
         onAccept={acceptUsageNotice}
-        onRemindLater={remindUsageNoticeLater}
       />
     </View>
   );

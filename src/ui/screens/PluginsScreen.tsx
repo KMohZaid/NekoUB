@@ -152,7 +152,14 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
 
   const primaryPrefix = config.cmdPrefix?.[0] || '.';
 
-  const plugins = snapshot.plugins;
+  const plugins = useMemo(
+    () => snapshot.plugins.filter((p) => !p.hidden),
+    [snapshot.plugins],
+  );
+  const loadedVisibleCount = useMemo(
+    () => plugins.filter((p) => p.status === 'loaded').length,
+    [plugins],
+  );
   const restrictedChats = snapshot.restrictedChats ?? [];
   const restrictionsUnlocked = Boolean(config.restrictedChatsUnlocked);
   const allowedCmdsLabel = RESTRICTED_CHAT_ALLOWED_COMMANDS.map(
@@ -436,7 +443,7 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
         <View>
           <Text style={styles.title}>Plugins</Text>
           <Text style={styles.subtitle}>
-            {snapshot.loadedPluginCount} loaded of {snapshot.totalPluginCount || plugins.length} public plugins
+            {loadedVisibleCount} loaded of {plugins.length} public plugins
           </Text>
         </View>
         <Button

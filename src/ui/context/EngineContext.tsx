@@ -170,7 +170,6 @@ export interface EngineContextValue {
 
   usageNoticeVisible: boolean;
   acceptUsageNotice: () => Promise<void>;
-  remindUsageNoticeLater: () => void;
   resetUsageNotice: () => Promise<void>;
 
   checkForUpdatesNow: () => Promise<void>;
@@ -242,7 +241,6 @@ export function EngineProvider({
   const [appUpdate, setAppUpdate] = useState<AppUpdateState>(INITIAL_UPDATE_STATE);
   const [settingsTargetSection, setSettingsTargetSection] =
     useState<SettingsSectionId | null>(null);
-  const [usageNoticeSnoozed, setUsageNoticeSnoozed] = useState(false);
   const updateStateRef = useRef<AppUpdateState>(INITIAL_UPDATE_STATE);
   updateStateRef.current = appUpdate;
 
@@ -777,16 +775,10 @@ export function EngineProvider({
 
   const acceptUsageNotice = useCallback(async () => {
     await engine.stores.settings.update({ usageNoticeAccepted: true });
-    setUsageNoticeSnoozed(false);
   }, [engine]);
-
-  const remindUsageNoticeLater = useCallback(() => {
-    setUsageNoticeSnoozed(true);
-  }, []);
 
   const resetUsageNotice = useCallback(async () => {
     await engine.stores.settings.update({ usageNoticeAccepted: false });
-    setUsageNoticeSnoozed(false);
   }, [engine]);
 
   const checkForUpdatesNow = useCallback(async () => {
@@ -974,8 +966,7 @@ export function EngineProvider({
   }, [engine]);
 
   const isAuthorized = Boolean(config.sessionString && config.sessionString.trim().length > 0);
-  const usageNoticeVisible =
-    ready && isAuthorized && !config.usageNoticeAccepted && !usageNoticeSnoozed;
+  const usageNoticeVisible = ready && isAuthorized && !config.usageNoticeAccepted;
 
   const value = useMemo<EngineContextValue>(
     () => ({
@@ -1011,7 +1002,6 @@ export function EngineProvider({
       clearLogs,
       usageNoticeVisible,
       acceptUsageNotice,
-      remindUsageNoticeLater,
       resetUsageNotice,
       checkForUpdatesNow,
       downloadAndInstallUpdate,
@@ -1053,7 +1043,6 @@ export function EngineProvider({
       clearLogs,
       usageNoticeVisible,
       acceptUsageNotice,
-      remindUsageNoticeLater,
       resetUsageNotice,
       checkForUpdatesNow,
       downloadAndInstallUpdate,

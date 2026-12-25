@@ -24,6 +24,7 @@ Configure these in **Settings → Secrets and variables → Actions** (or via `g
 | `ANDROID_KEY_PASS` | Signing key password (defaults to keystore password if omitted) |
 | `NEKOUB_LOCKED_PLUGIN_PASSPHRASE` | Passphrase hashed via SHA-256 at build time for locked plugins (`spam`) |
 | `NEKOUB_RESTRICTED_CHATS_PASSPHRASE` | Passphrase hashed via SHA-256 at build time to unlock hardcoded restricted chats |
+| `NEKOUB_ACCESS_SHARING_PASSPHRASE` | Passphrase hashed via SHA-256 at build time to unlock Sharing Account Access (Access tab & Sudo/Share) |
 | `TELEGRAM_BOT_TOKEN` | Telegram Bot API token used to post releases |
 | `TELEGRAM_CHAT_ID` | Target Telegram user/group/channel ID for release posts |
 

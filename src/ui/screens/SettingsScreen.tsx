@@ -46,6 +46,7 @@ import {
   RESTRICTED_CHAT_IDS,
   verifyRestrictedChatsPassphrase,
 } from '../../engine/chat-restrictions';
+import { verifyAccessSharingPassphrase } from '../../engine/plugin-lock';
 import type { LogLevel, NekoConfig, UpdateCheckIntervalHours } from '../../engine/types';
 import {
   LOG_LEVELS,
@@ -116,6 +117,7 @@ export function SettingsScreen(): React.JSX.Element {
     snapshot,
     permissions,
     appUpdate,
+    setPluginEnabled,
     updateConfig,
     signOut,
     requestAllFilesAccess,
@@ -170,6 +172,16 @@ export function SettingsScreen(): React.JSX.Element {
   const expectedRestrictedChatsHash =
     (Constants.expoConfig?.extra as { restrictedChatsPassphraseHash?: string } | undefined)
       ?.restrictedChatsPassphraseHash ?? '';
+
+  // Sharing Account Access Passphrase Unlock Modal
+  const [accessUnlockModalOpen, setAccessUnlockModalOpen] = useState(false);
+  const [accessPassphrase, setAccessPassphrase] = useState('');
+  const [accessPassphraseError, setAccessPassphraseError] = useState<string | null>(null);
+  const [unlockingAccess, setUnlockingAccess] = useState(false);
+
+  const expectedAccessSharingHash =
+    (Constants.expoConfig?.extra as { accessSharingPassphraseHash?: string } | undefined)
+      ?.accessSharingPassphraseHash ?? '';
 
   useEffect(() => {
     return () => {
@@ -486,6 +498,69 @@ export function SettingsScreen(): React.JSX.Element {
     );
   };
 
+  const handleConfirmUnlockAccessSharing = async () => {
+    if (!expectedAccessSharingHash) {
+      setAccessPassphraseError(
+        'This build does not have a Sharing Account Access passphrase configured.',
+      );
+      haptic.error();
+      return;
+    }
+    if (!accessPassphrase.trim()) {
+      setAccessPassphraseError('Enter the unlock passphrase.');
+      haptic.warning();
+      return;
+    }
+    if (!verifyAccessSharingPassphrase(accessPassphrase, expectedAccessSharingHash)) {
+      setAccessPassphraseError('Incorrect passphrase.');
+      haptic.error();
+      return;
+    }
+
+    setUnlockingAccess(true);
+    try {
+      await updateConfig({
+        accessSharingUnlocked: true,
+        accessSharingEnabled: true,
+      });
+      haptic.success();
+      setAccessUnlockModalOpen(false);
+      setAccessPassphrase('');
+      setAccessPassphraseError(null);
+      showFloatingAlert(
+        {
+          tone: 'success',
+          title: 'Sharing Account Access unlocked',
+          messages: [
+            'The Access tab, Delegated Prefixes, and Sudo & Share plugin are now visible. Share only with completely trusted users and prefer limited access.',
+          ],
+        },
+        3600,
+      );
+    } finally {
+      setUnlockingAccess(false);
+    }
+  };
+
+  const handleRelockAccessSharing = async () => {
+    haptic.medium();
+    await setPluginEnabled('sudo_and_share', false).catch(() => {});
+    await updateConfig({
+      accessSharingUnlocked: false,
+      accessSharingEnabled: false,
+    });
+    showFloatingAlert(
+      {
+        tone: 'success',
+        title: 'Sharing Account Access locked',
+        messages: [
+          'The Access tab, Sudo & Share plugin, and delegated commands are now locked and hidden.',
+        ],
+      },
+      3000,
+    );
+  };
+
   const handleConfirmUnlockRestrictions = async () => {
     if (!expectedRestrictedChatsHash) {
       setRestrictionsPassphraseError('This build does not have a chat restriction passphrase configured.');
@@ -730,7 +805,38 @@ export function SettingsScreen(): React.JSX.Element {
         <View onLayout={registerSection('core')}>
           <GroupTitle icon={<Sliders size={16} color={colors.sakura} />} title="Bot Core" />
           <Card accent={highlightedSection === 'core' ? 'sakura' : 'none'} style={styles.card}>
-            <View style={styles.rowTwoCol}>
+            {config.accessSharingUnlocked ? (
+              <View style={styles.rowTwoCol}>
+                <FieldInput
+                  label="Owner Prefixes"
+                  value={draft.cmdPrefix}
+                  onChangeText={(v) => updateField('cmdPrefix', v)}
+                  modified={dirtyKeys.has('cmdPrefix')}
+                  onRevert={() => revertField('cmdPrefix')}
+                  error={fieldErrors.cmdPrefix}
+                  placeholder=".$"
+                  mono
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  hint="Triggers owner commands"
+                  containerStyle={styles.colHalf}
+                />
+                <FieldInput
+                  label="Delegated Prefixes"
+                  value={draft.delegatedPrefix}
+                  onChangeText={(v) => updateField('delegatedPrefix', v)}
+                  modified={dirtyKeys.has('delegatedPrefix')}
+                  onRevert={() => revertField('delegatedPrefix')}
+                  error={fieldErrors.delegatedPrefix}
+                  placeholder=",#?"
+                  mono
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  hint="For sudo, share & grants"
+                  containerStyle={styles.colHalf}
+                />
+              </View>
+            ) : (
               <FieldInput
                 label="Owner Prefixes"
                 value={draft.cmdPrefix}
@@ -743,23 +849,8 @@ export function SettingsScreen(): React.JSX.Element {
                 autoCapitalize="none"
                 autoCorrect={false}
                 hint="Triggers owner commands"
-                containerStyle={styles.colHalf}
               />
-              <FieldInput
-                label="Delegated Prefixes"
-                value={draft.delegatedPrefix}
-                onChangeText={(v) => updateField('delegatedPrefix', v)}
-                modified={dirtyKeys.has('delegatedPrefix')}
-                onRevert={() => revertField('delegatedPrefix')}
-                error={fieldErrors.delegatedPrefix}
-                placeholder=",#?"
-                mono
-                autoCapitalize="none"
-                autoCorrect={false}
-                hint="For sudo, share & grants"
-                containerStyle={styles.colHalf}
-              />
-            </View>
+            )}
 
             <FieldInput
               label="Client Display Name"
@@ -1039,45 +1130,86 @@ export function SettingsScreen(): React.JSX.Element {
           </Card>
         </View>
 
-        {/* 4. SHARING ACCOUNT ACCESS (Hidden Access Tab Gate) */}
+        {/* 4. SHARING ACCOUNT ACCESS (Passphrase-Locked Gate) */}
         <View>
           <GroupTitle
             icon={<ShieldAlert size={16} color={colors.coral} />}
             title="Sharing Account Access"
             right={
               <StatusPill
-                label={config.accessSharingEnabled ? 'Enabled' : 'Hidden'}
-                tone={config.accessSharingEnabled ? 'coral' : 'muted'}
+                label={
+                  !config.accessSharingUnlocked
+                    ? 'Locked'
+                    : config.accessSharingEnabled
+                      ? 'Unlocked'
+                      : 'Hidden'
+                }
+                tone={
+                  !config.accessSharingUnlocked
+                    ? 'muted'
+                    : config.accessSharingEnabled
+                      ? 'coral'
+                      : 'amber'
+                }
                 compact
               />
             }
           />
-          <Card accent={config.accessSharingEnabled ? 'coral' : 'none'} style={styles.card}>
+          <Card
+            accent={config.accessSharingUnlocked && config.accessSharingEnabled ? 'coral' : 'none'}
+            style={styles.card}
+          >
             <View style={styles.dangerWarningBox}>
               <AlertTriangle size={16} color={colors.coral} style={{ marginTop: 1 }} />
               <Text style={styles.dangerWarningText}>
-                Enabling the Access tab lets you grant Sudo, Share, or per-command permissions so other Telegram users can run commands on your account (including sending/deleting messages, or running Python/shell commands for Sudoers). Only enable this if you understand the risk.
+                Sharing account access is risky: anyone you add can run commands directly from your Telegram account (sending or deleting messages, managing media, and for Sudoers even running Python or shell commands). Share access ONLY with people you completely trust, and prefer limited access (per-command Grants or Share access) instead of full Sudo.
               </Text>
             </View>
 
-            {config.accessSharingEnabled ? (
+            {!config.accessSharingUnlocked ? (
               <Button
-                label="Hide Access Tab"
-                variant="outline"
+                label="Unlock Sharing Account Access (Passphrase)"
+                variant="danger"
                 compact
-                icon={<Lock size={14} color={colors.textSecondary} />}
-                onPress={handleDisableAccessSharing}
+                icon={<Lock size={14} color={colors.coral} />}
+                onPress={() => {
+                  haptic.warning();
+                  setAccessPassphrase('');
+                  setAccessPassphraseError(null);
+                  setAccessUnlockModalOpen(true);
+                }}
                 fullWidth
               />
             ) : (
-              <HoldToConfirmButton
-                label="Hold 10s to Enable Sharing Account Access"
-                holdingLabel="Keep holding to enable Access tab..."
-                durationMs={10_000}
-                tone="coral"
-                icon={<ShieldAlert size={15} color={colors.coral} />}
-                onConfirm={handleEnableAccessSharing}
-              />
+              <View style={{ gap: spacing.sm }}>
+                {config.accessSharingEnabled ? (
+                  <Button
+                    label="Hide Access Tab"
+                    variant="outline"
+                    compact
+                    icon={<EyeOff size={14} color={colors.textSecondary} />}
+                    onPress={handleDisableAccessSharing}
+                    fullWidth
+                  />
+                ) : (
+                  <HoldToConfirmButton
+                    label="Hold 10s to Show Access Tab"
+                    holdingLabel="Keep holding to show Access tab..."
+                    durationMs={10_000}
+                    tone="coral"
+                    icon={<ShieldAlert size={15} color={colors.coral} />}
+                    onConfirm={handleEnableAccessSharing}
+                  />
+                )}
+                <Button
+                  label="Re-Lock Sharing Account Access"
+                  variant="danger"
+                  compact
+                  icon={<Lock size={14} color={colors.coral} />}
+                  onPress={handleRelockAccessSharing}
+                  fullWidth
+                />
+              </View>
             )}
           </Card>
         </View>
@@ -1314,6 +1446,49 @@ export function SettingsScreen(): React.JSX.Element {
           </View>
         </View>
       ) : null}
+
+      {/* Unlock Sharing Account Access Passphrase Modal */}
+      <ModalSheet
+        visible={accessUnlockModalOpen}
+        title="Unlock Sharing Account Access"
+        subtitle="Passphrase required — high-risk feature"
+        onClose={() => setAccessUnlockModalOpen(false)}
+        footer={
+          <Button
+            label="Unlock Sharing Account Access"
+            variant="danger"
+            loading={unlockingAccess}
+            icon={<Unlock size={14} color={colors.coral} />}
+            onPress={handleConfirmUnlockAccessSharing}
+            fullWidth
+          />
+        }
+      >
+        <View style={styles.dangerWarningBox}>
+          <AlertTriangle size={16} color={colors.coral} style={{ marginTop: 1 }} />
+          <Text style={styles.dangerWarningText}>
+            Sharing account access is risky and lets other users run commands through your Telegram account. Share it ONLY with people you completely trust, and stick to limited access (per-command Grants or Share users) instead of full Sudo whenever possible.
+          </Text>
+        </View>
+        <Text style={styles.helperIntro}>
+          Unlocking reveals the Access tab, Delegated Prefixes, and the Sudo &amp; Share plugin on this device. You can re-lock it anytime in Settings.
+        </Text>
+        <FieldInput
+          label="Sharing Access Passphrase"
+          value={accessPassphrase}
+          onChangeText={(v) => {
+            setAccessPassphrase(v);
+            if (accessPassphraseError) setAccessPassphraseError(null);
+          }}
+          placeholder="Enter passphrase..."
+          error={accessPassphraseError}
+          secret
+          mono
+          autoCapitalize="none"
+          autoCorrect={false}
+          containerStyle={{ marginBottom: 0 }}
+        />
+      </ModalSheet>
 
       {/* Unlock Chat Restrictions Passphrase Modal */}
       <ModalSheet

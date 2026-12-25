@@ -131,7 +131,8 @@ export interface RenderHelpOptions {
   readonly plugins?: readonly PluginRuntimeInfo[];
   readonly isOwner: boolean;
   readonly displayPrefix: string;
-  readonly config: Pick<NekoConfig, 'cmdPrefix' | 'delegatedPrefix'>;
+  readonly config: Pick<NekoConfig, 'cmdPrefix' | 'delegatedPrefix'> &
+    Partial<Pick<NekoConfig, 'accessSharingUnlocked'>>;
   readonly allConfiguredPrefixes?: readonly string[];
   /** When true, unknown actions fall back silently to root (used by callbacks). */
   readonly strictCallbackAction?: boolean;
@@ -537,7 +538,7 @@ export function collectHelpCommands(
 
 export function getNotLoadedPlugins(plugins: readonly PluginRuntimeInfo[]): PluginRuntimeInfo[] {
   return plugins
-    .filter((p) => p.status !== 'loaded')
+    .filter((p) => p.status !== 'loaded' && !p.hidden)
     .sort((a, b) => a.id.localeCompare(b.id, undefined, { sensitivity: 'base' }));
 }
 
@@ -644,7 +645,8 @@ export function renderHelpRoot(opts: {
   plugins?: readonly PluginRuntimeInfo[];
   isOwner: boolean;
   displayPrefix: string;
-  config: Pick<NekoConfig, 'cmdPrefix' | 'delegatedPrefix'>;
+  config: Pick<NekoConfig, 'cmdPrefix' | 'delegatedPrefix'> &
+    Partial<Pick<NekoConfig, 'accessSharingUnlocked'>>;
 }): string {
   const disabledPlugins = opts.isOwner ? getNotLoadedPlugins(opts.plugins ?? []) : [];
   const categories = categoriesForCommands(opts.commands, disabledPlugins);
@@ -658,9 +660,11 @@ export function renderHelpRoot(opts: {
   const prefixLines: string[] = [];
   if (opts.isOwner) {
     prefixLines.push(`Prefixes: <code>${escapeHtml(opts.config.cmdPrefix || '.')}</code>`);
-    prefixLines.push(
-      `Sudo/Share/Grant Prefixes: <code>${escapeHtml(opts.config.delegatedPrefix || ',#?')}</code>`,
-    );
+    if (opts.config.accessSharingUnlocked !== false) {
+      prefixLines.push(
+        `Sudo/Share/Grant Prefixes: <code>${escapeHtml(opts.config.delegatedPrefix || ',#?')}</code>`,
+      );
+    }
   } else {
     prefixLines.push(`Prefix: <code>${escapeHtml(opts.displayPrefix)}</code>`);
   }
@@ -898,13 +902,14 @@ export function renderPluginsStatus(
   plugins: readonly PluginRuntimeInfo[],
   commands?: readonly HelpCommandEntry[],
 ): string {
-  const loaded = plugins.filter((p) => p.status === 'loaded').length;
-  const total = plugins.length;
+  const visible = plugins.filter((p) => !p.hidden);
+  const loaded = visible.filter((p) => p.status === 'loaded').length;
+  const total = visible.length;
   const notLoaded = total - loaded;
   const availableCommands =
     commands !== undefined
       ? commands.length
-      : plugins.filter((p) => p.status === 'loaded').reduce((acc, p) => acc + p.commandCount, 0);
+      : visible.filter((p) => p.status === 'loaded').reduce((acc, p) => acc + p.commandCount, 0);
 
   const lines: string[] = [
     '<b>Public plugins:</b>',
@@ -914,7 +919,7 @@ export function renderPluginsStatus(
     `Total commands available: ${availableCommands}`,
   ];
 
-  const notLoadedList = getNotLoadedPlugins(plugins);
+  const notLoadedList = getNotLoadedPlugins(visible);
   if (notLoadedList.length > 0) {
     const notes = notLoadedList.map((p, idx) => {
       const statusLabel = p.note && p.note !== p.status ? `[${p.status}] ${p.note}` : p.note || p.status;

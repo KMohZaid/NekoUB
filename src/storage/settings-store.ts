@@ -220,6 +220,7 @@ export class NekoSettingsStore implements SettingsStore {
     if (!Array.isArray(merged.groqApiKeys)) merged.groqApiKeys = [];
     if (!Array.isArray(merged.cachedRestrictedChats)) merged.cachedRestrictedChats = [];
     merged.restrictedChatsUnlocked = Boolean(merged.restrictedChatsUnlocked);
+    merged.accessSharingUnlocked = Boolean(merged.accessSharingUnlocked);
     merged.usageNoticeAccepted = Boolean(merged.usageNoticeAccepted);
 
     // One-time upgrade migration from v2.0.0-v2.0.2 where `aggressiveKeepAlive` defaulted to false.

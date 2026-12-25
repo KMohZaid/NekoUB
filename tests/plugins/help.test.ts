@@ -781,7 +781,7 @@ describe('help views (owner & non-owner)', () => {
       plugins: pluginInfos,
       isOwner: true,
       displayPrefix: '.',
-      config: DEFAULT_NEKO_CONFIG,
+      config: { ...DEFAULT_NEKO_CONFIG, accessSharingUnlocked: true },
     });
 
     expect(action).toBe('root');
@@ -789,6 +789,16 @@ describe('help views (owner & non-owner)', () => {
     expect(html).toContain('Prefixes: <code>.$</code>');
     expect(html).toContain('Sudo/Share/Grant Prefixes: <code>,#?</code>');
     expect(html).toContain(`Plugins: <code>9</code>  •  Commands: <code>${commands.length}</code>`);
+
+    // When Sharing Account Access is locked, Sudo/Share/Grant Prefixes are hidden from owner root menu
+    const lockedRoot = renderHelpView('', {
+      commands,
+      plugins: pluginInfos,
+      isOwner: true,
+      displayPrefix: '.',
+      config: { ...DEFAULT_NEKO_CONFIG, accessSharingUnlocked: false },
+    });
+    expect(lockedRoot.html).not.toContain('Sudo/Share/Grant Prefixes:');
     expect(html).toContain('🤖 <b>AI &amp; Tools</b>');
     expect(html).toContain('🧭 <b>Core</b>');
     expect(html).toContain('⏰ <b>Automations</b>');
@@ -1106,8 +1116,14 @@ describe('helpPlugin handlers', () => {
   it('renders HTML via ctx.respond when botClient is null (owner and delegated)', async () => {
     const store = makeAccessStore({ shareUsers: [55] });
 
-    // Owner
-    const ownerMock = mockContext({ trigger: 'help', argsText: '', actorIsOwner: true, selfId: 999 });
+    // Owner (with Sharing Account Access unlocked)
+    const ownerMock = mockContext({
+      trigger: 'help',
+      argsText: '',
+      actorIsOwner: true,
+      selfId: 999,
+      config: { accessSharingUnlocked: true },
+    });
     wireEngine(ownerMock.engine, store);
     await helpHandler(ownerMock.ctx);
 

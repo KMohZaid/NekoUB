@@ -455,6 +455,8 @@ export interface NekoConfig {
   kangIgnoreDuplicates: boolean;
 
   // --- Access Sharing Tab Gate ---
+  /** Passphrase-unlocked gate for Sharing Account Access (Access tab, Sudo & Share plugin, delegated commands). Not imported from JSON backups. */
+  accessSharingUnlocked: boolean;
   accessSharingEnabled: boolean;
   /** Whether the user has accepted the one-time risk & usage notice dialog. */
   usageNoticeAccepted: boolean;
@@ -510,6 +512,7 @@ export const DEFAULT_NEKO_CONFIG: NekoConfig = {
   autoStartOnBoot: false,
   aggressiveKeepAlive: true,
   allowShellExec: true,
+  accessSharingUnlocked: false,
   accessSharingEnabled: false,
   usageNoticeAccepted: false,
 
@@ -734,6 +737,8 @@ export interface Plugin {
   readonly defaultEnabled?: boolean;
   /** Whether the plugin is passphrase-locked until unlocked in `config.unlockedPlugins`. */
   readonly locked?: boolean;
+  /** Whether the plugin belongs to Sharing Account Access and is hidden/disabled until `config.accessSharingUnlocked` is true. */
+  readonly requiresAccessSharing?: boolean;
   readonly commands: readonly CommandDef[];
   readonly messageListeners?: readonly MessageListenerDef[];
   readonly botCallbacks?: readonly BotCallbackHandlerDef[];
@@ -754,6 +759,7 @@ export interface PluginRuntimeInfo {
   description: string;
   enabled: boolean;
   locked?: boolean;
+  hidden?: boolean;
   status: PluginStatus;
   note: string | null;
   commandCount: number;

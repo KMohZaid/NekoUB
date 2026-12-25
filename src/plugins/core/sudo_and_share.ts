@@ -279,6 +279,12 @@ export const sudoAndSharePlugin: Plugin = {
   category: 'Core',
   description: 'Manage sudo, share, per-command grants, and ignored chats.',
   defaultEnabled: false,
+  requiresAccessSharing: true,
+  disabledReason(config) {
+    return config.accessSharingUnlocked
+      ? null
+      : 'Locked — unlock Sharing Account Access in Settings';
+  },
   commands: [
     {
       trigger: 'addsudo',
