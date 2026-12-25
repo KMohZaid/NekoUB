@@ -8,7 +8,7 @@ NekoUB builds and signs official Android ARM64 releases exclusively via **manual
 
 1. **Source of truth**: `app.json` (`expo.version` and `expo.android.versionCode`) and `package.json` (`version`).
 2. **Version code scheme**: `MMmmPP` — e.g. `2.2.0` → `20200`, `2.2.1` → `20201`, `2.3.0` → `20300`.
-3. **Changelog**: Add a matching `## [X.Y.Z] - YYYY-MM-DD` section at the top of `CHANGELOG.md` before releasing. The workflow extracts that section automatically for both the GitHub Release and the expandable Telegram "What's New" block.
+3. **Changelog**: Add a matching `## [X.Y.Z] - YYYY-MM-DD` section at the top of `CHANGELOG.md` before releasing. The workflow extracts that section automatically for GitHub Releases, `release-metadata/latest.json`, and the expandable Telegram "What's New" block, and automatically appends the shared **"Notice — Use at Your Own Risk"** disclaimer (`scripts/release-notice.mjs`) directly below the changelog in all three places.
 
 ---
 

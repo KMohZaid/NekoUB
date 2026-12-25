@@ -37,3 +37,4 @@ For every release:
    - Avoid raw internal file/class names as the main explanation (prefer *"Logs and Commands Handled count now stay saved across restarts and app updates instead of resetting to zero"* over *"Added SqliteTelemetryStore"*).
    - Cover every meaningful new feature, UI change, setting, and bug fix in that release so users know what changed without reading git commits.
    - Keep each bullet scannable (1–2 sentences) and free of raw HTML or broken markdown so it renders cleanly in GitHub, Telegram, and the mobile modal.
+4. Keep the shared **"Use at Your Own Risk"** responsibility notice (`scripts/release-notice.mjs`) automatically included right below the changelog in all GitHub Release descriptions, Telegram release posts, and `release-metadata/latest.json` so users always see that they alone are responsible for any warning, ban, or account suspension from abusive use.

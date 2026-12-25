@@ -25,9 +25,20 @@ import {
   extractChangelogSection,
   markdownBulletsToTelegramHtml,
 } from './extract-changelog.mjs';
+import { RELEASE_NOTICE_TELEGRAM_HTML } from './release-notice.mjs';
 
 const MAX_CAPTION_LEN = 1020;
 const BOT_API_MAX_BYTES = 49 * 1024 * 1024;
+
+function plainTextLength(html) {
+  return html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&').length;
+}
 
 function formatBytesMb(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -70,24 +81,31 @@ function buildCaption({
   const footer = metaLines.join('\n');
   const notesPrefix = '<b>What’s New</b>\n<blockquote expandable>';
   const notesSuffix = '</blockquote>';
+  const noticeBlock = RELEASE_NOTICE_TELEGRAM_HTML;
 
-  const fixedLen = header.length + 2 + notesPrefix.length + notesSuffix.length + 2 + footer.length;
-  const budget = Math.max(80, MAX_CAPTION_LEN - fixedLen);
+  const fixedPlainLen = plainTextLength(
+    `${header}\n\n${notesPrefix}${notesSuffix}\n\n${noticeBlock}\n\n${footer}`,
+  );
+  const budget = Math.max(80, MAX_CAPTION_LEN - fixedPlainLen);
 
   let body = notesHtml || '– Maintenance release &amp; stability improvements';
-  if (body.length > budget) {
+  if (plainTextLength(body) > budget) {
     // Truncate cleanly at a line boundary without breaking HTML tags
     const kept = [];
     let used = 0;
     for (const line of body.split('\n')) {
-      if (used + line.length + 5 > budget) break;
+      const lineLen = plainTextLength(line);
+      if (used + lineLen + 3 > budget) break;
       kept.push(line);
-      used += line.length + 1;
+      used += lineLen + 1;
     }
-    body = kept.length > 0 ? `${kept.join('\n')}\n…` : `${escapeHtml(body.replace(/<[^>]+>/g, '').slice(0, budget - 2))}…`;
+    body =
+      kept.length > 0
+        ? `${kept.join('\n')}\n…`
+        : `${escapeHtml(body.replace(/<[^>]+>/g, '').slice(0, budget - 2))}…`;
   }
 
-  return `${header}\n\n${notesPrefix}${body}${notesSuffix}\n\n${footer}`;
+  return `${header}\n\n${notesPrefix}${body}${notesSuffix}\n\n${noticeBlock}\n\n${footer}`;
 }
 
 async function callTelegram(token, method, body) {

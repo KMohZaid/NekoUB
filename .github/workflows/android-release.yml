@@ -231,8 +231,9 @@ jobs:
             echo "## What's New in NekoUB v${{ steps.meta.outputs.version_name }}"
             echo ""
             cat "$RUNNER_TEMP/changelog_body.md"
-            echo ""
-            echo "---"
+            printf '\n\n'
+            node scripts/release-notice.mjs --format markdown
+            printf '\n\n---\n'
             echo "### Build & Verification"
             echo "- **Package ID:** \`dev.kmohzaid.nekoub\`"
             echo "- **Version:** \`v${{ steps.meta.outputs.version_name }}\` (\`versionCode: ${{ steps.meta.outputs.version_code }}\`)"
@@ -303,9 +304,14 @@ jobs:
             git -C "$META_DIR" remote add origin "https://x-access-token:${{ github.token }}@github.com/${REPO_SLUG}.git"
           fi
 
-          CHANGELOG_FILE="$RUNNER_TEMP/changelog_body.md" OUT_FILE="$META_DIR/latest.json" node - <<'JS'
-          const fs = require('fs');
-          const changelog = fs.readFileSync(process.env.CHANGELOG_FILE, 'utf8').trim();
+          CHANGELOG_FILE="$RUNNER_TEMP/changelog_body.md" OUT_FILE="$META_DIR/latest.json" node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import { RELEASE_NOTICE_PLAIN } from './scripts/release-notice.mjs';
+
+          const rawChangelog = fs.readFileSync(process.env.CHANGELOG_FILE, 'utf8').trim();
+          const changelog = rawChangelog
+            ? `${rawChangelog}\n\n${RELEASE_NOTICE_PLAIN}`
+            : RELEASE_NOTICE_PLAIN;
           const versionName = process.env.VERSION_NAME;
           const versionCode = Number.parseInt(process.env.VERSION_CODE, 10);
           const tag = process.env.TAG;

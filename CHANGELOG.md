@@ -2,11 +2,14 @@
 
 All notable changes to **NekoUB (Android)** are documented in this file.
 
+> [!WARNING]
+> **Notice — Use at Your Own Risk:** You alone are responsible for any warning, restriction, ban, or account suspension you may receive from misusing or abusively using this app — no one else. Everything has been stated openly here and in the app, so please read carefully and use it at your own risk before blaming the developer.
+
 ## [3.0.4] - 2026-12-25
-- Added `-1003346545393` alongside `-1001030085238` to the built-in restricted chats list and tightened protection so NekoUB does not run at all in restricted chats — no commands (not even `.todo`, `.kang`, or `.sticker`), message listeners, or automations will run there unless unlocked with the passphrase in Settings.
-- Locked Sharing Account Access behind a passphrase in Settings so accidental or unintended access sharing is prevented, with a clear security warning advising you to share access only with completely trusted people and to prefer limited Grants or Share access over full Sudo.
-- Hid the Sudo & Share plugin, Delegated Prefixes setting, Sudo/Share/Grant help prefixes, and the Access tab while Sharing Account Access is locked, and added a Re-Lock button in Settings to disable and hide them again anytime.
-- Updated the one-time "Run me if you can handle the risk" usage notice to remove the Remind Me Later option and require a 30-second reading timer before Accept & Continue becomes available.
+- Added `-1003346545393` with `-1001030085238` to restricted chats; NekoUB now blocks all commands (even `.todo`), listeners, and automations there.
+- Passphrase-locked Sharing Account Access in Settings, with a warning to share only with trusted users and prefer limited access over Sudo.
+- Hid Sudo & Share plugin, Delegated Prefixes, delegated `.help` prefixes, and the Access tab while locked, plus a Re-Lock button in Settings.
+- Removed Remind Me Later from the usage risk notice and enforced a 30-second reading timer before Accept & Continue enables.
 
 ## [3.0.3] - 2026-12-25
 - Added built-in protection for chats that strictly disallow userbots (including `-1001030085238`): by default, all other commands and automations are ignored there, and only `.todo`, `.kang`, and `.sticker` are handled.
