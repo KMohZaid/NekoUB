@@ -2,6 +2,12 @@
 
 All notable changes to **NekoUB (Android)** are documented in this file.
 
+## [3.0.4] - 2026-12-25
+- Added `-1003346545393` alongside `-1001030085238` to the built-in restricted chats list and tightened protection so NekoUB does not run at all in restricted chats — no commands (not even `.todo`, `.kang`, or `.sticker`), message listeners, or automations will run there unless unlocked with the passphrase in Settings.
+- Locked Sharing Account Access behind a passphrase in Settings so accidental or unintended access sharing is prevented, with a clear security warning advising you to share access only with completely trusted people and to prefer limited Grants or Share access over full Sudo.
+- Hid the Sudo & Share plugin, Delegated Prefixes setting, Sudo/Share/Grant help prefixes, and the Access tab while Sharing Account Access is locked, and added a Re-Lock button in Settings to disable and hide them again anytime.
+- Updated the one-time "Run me if you can handle the risk" usage notice to remove the Remind Me Later option and require a 30-second reading timer before Accept & Continue becomes available.
+
 ## [3.0.3] - 2026-12-25
 - Added built-in protection for chats that strictly disallow userbots (including `-1001030085238`): by default, all other commands and automations are ignored there, and only `.todo`, `.kang`, and `.sticker` are handled.
 - Kept `.todo`, `.kang`, and `.sticker` minimal inside restricted chats so they only react, send a short Done/Fail reply if reactions are off, or reply with a single sticker instead of verbose bot messages or lists.

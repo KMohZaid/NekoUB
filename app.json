@@ -2,7 +2,7 @@
   "expo": {
     "name": "NekoUB",
     "slug": "nekoub",
-    "version": "3.0.3",
+    "version": "3.0.4",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0E0C16",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "dev.kmohzaid.nekoub",
-      "versionCode": 30003,
+      "versionCode": 30004,
       "backgroundColor": "#0E0C16",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
