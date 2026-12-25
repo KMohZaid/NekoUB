@@ -2,6 +2,10 @@
 
 All notable changes to **NekoUB (Android)** are documented in this file.
 
+## [3.0.2] - 2026-12-25
+- The Home account card now displays your real Telegram profile photo (cached locally so it still shows when the userbot is stopped), with a clean initials avatar fallback if your account has no profile photo.
+- Moved the NekoUB app icon to the top-left header right beside the NekoUB title for a cleaner dashboard layout.
+
 ## [3.0.1] - 2026-12-24
 - Persisted engine logs (`engine_logs` table) and `Commands Handled` count in SQLite so older logs and command stats survive stops, restarts, and app updates until manually cleared
 - Protected Clear Logs with a 10-second hold-to-confirm button and an explanatory note so diagnostic logs are never cleared accidentally

@@ -74,6 +74,25 @@ export function formatInputText(
   return text;
 }
 
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function encodeBytesToBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const has1 = i + 1 < bytes.length;
+    const has2 = i + 2 < bytes.length;
+    const b1 = has1 ? bytes[i + 1] : 0;
+    const b2 = has2 ? bytes[i + 2] : 0;
+
+    out += BASE64_CHARS[b0 >> 2];
+    out += BASE64_CHARS[((b0 & 0x03) << 4) | (b1 >> 4)];
+    out += has1 ? BASE64_CHARS[((b1 & 0x0f) << 2) | (b2 >> 6)] : '=';
+    out += has2 ? BASE64_CHARS[b2 & 0x3f] : '=';
+  }
+  return out;
+}
+
 export function mapMtcuteUserToProfile(user: User, dcId: number): TelegramUserProfile {
   return {
     id: user.id,
@@ -204,6 +223,19 @@ export class MtcuteClientAdapter implements NekoClient {
     ]);
     this.cachedProfile = mapMtcuteUserToProfile(me, dcId);
     return this.cachedProfile;
+  }
+
+  async getMyProfilePhotoDataUri(): Promise<string | null> {
+    try {
+      const me = await this.raw.getMe();
+      const photoLoc = me.photo?.small ?? me.photo?.big;
+      if (!photoLoc) return null;
+      const bytes = await this.raw.downloadAsBuffer(photoLoc);
+      if (!bytes || bytes.length === 0) return null;
+      return `data:image/jpeg;base64,${encodeBytesToBase64(bytes)}`;
+    } catch {
+      return null;
+    }
   }
 
   async getPrimaryDcId(): Promise<number> {

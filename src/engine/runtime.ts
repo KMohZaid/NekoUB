@@ -218,8 +218,28 @@ export class NekoEngine implements INekoEngine {
 
       await this.userClient.connect();
       const me = await this.userClient.getMe(true);
-      this.account = me;
+      const prevPhoto =
+        me.hasPhoto && config.accountProfile?.id === me.id
+          ? (config.accountProfile.photoDataUri ?? null)
+          : null;
+      this.account = { ...me, photoDataUri: prevPhoto };
       this.log('INFO', 'engine', `MTProto updates loop active (DC ${me.dcId}, ID ${me.id})`);
+
+      // Refresh user's Telegram profile photo in background so Home displays it without delaying boot
+      const fetchPhoto = this.userClient.getMyProfilePhotoDataUri?.bind(this.userClient);
+      if (me.hasPhoto && fetchPhoto) {
+        void fetchPhoto()
+          .then((photoDataUri) => {
+            if (!photoDataUri || !this.account || this.account.id !== me.id) return;
+            this.account = { ...this.account, photoDataUri };
+            void this.stores.settings.update({ accountProfile: this.account }).catch(() => {});
+            this.emitSnapshot();
+          })
+          .catch(() => {});
+      } else if (!me.hasPhoto && config.accountProfile?.photoDataUri) {
+        this.account = { ...me, photoDataUri: null };
+        void this.stores.settings.update({ accountProfile: this.account }).catch(() => {});
+      }
 
       // Deferred warm-up of recent dialogs (5s after boot) so supergroup/channel
       // access hashes are cached without contending with initial updates startup.

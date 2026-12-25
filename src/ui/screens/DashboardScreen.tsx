@@ -148,6 +148,16 @@ export function DashboardScreen({
     profile?.displayName ||
     [profile?.firstName, profile?.lastName].filter(Boolean).join(' ') ||
     'Connected Account';
+  const profilePhotoUri =
+    snapshot.account?.photoDataUri ?? config.accountProfile?.photoDataUri ?? null;
+  const avatarInitials =
+    displayName
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => Array.from(part)[0] ?? '')
+      .join('')
+      .toUpperCase() || 'U';
 
   const badge = getEngineStatusBadge(snapshot.state);
   const isRunningOrBusy =
@@ -213,9 +223,20 @@ export function DashboardScreen({
       >
         {/* Top Greeting Bar */}
         <View style={styles.topBar}>
-          <View>
-            <Text style={styles.screenTitle}>{config.clientName || 'NekoUB'}</Text>
-            <Text style={styles.screenSubtitle}>Nya~ Mobile Telegram Userbot</Text>
+          <View style={styles.topBarBrand}>
+            <View style={styles.brandIconWrap}>
+              <Image
+                source={require('../../../assets/splash-icon.png')}
+                style={styles.brandIcon}
+                resizeMode="contain"
+              />
+            </View>
+            <View style={{ flexShrink: 1 }}>
+              <Text style={styles.screenTitle} numberOfLines={1}>
+                {config.clientName || 'NekoUB'}
+              </Text>
+              <Text style={styles.screenSubtitle}>Nya~ Mobile Telegram Userbot</Text>
+            </View>
           </View>
           <StatusPill label={badge.label} tone={badge.tone} dot />
         </View>
@@ -226,12 +247,16 @@ export function DashboardScreen({
           style={styles.heroCard}
         >
           <View style={styles.heroHeader}>
-            <View style={styles.heroIconWrap}>
-              <Image
-                source={require('../../../assets/splash-icon.png')}
-                style={styles.heroIcon}
-                resizeMode="contain"
-              />
+            <View style={styles.heroAvatarWrap}>
+              {profilePhotoUri ? (
+                <Image
+                  source={{ uri: profilePhotoUri }}
+                  style={styles.heroAvatarImage}
+                  resizeMode="cover"
+                />
+              ) : (
+                <Text style={styles.heroAvatarInitials}>{avatarInitials}</Text>
+              )}
             </View>
             <View style={styles.heroProfile}>
               <View style={styles.nameRow}>
@@ -886,7 +911,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     marginBottom: spacing.lg,
+  },
+  topBarBrand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm + 2,
+    flex: 1,
+  },
+  brandIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.md,
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.sakuraBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  brandIcon: {
+    width: 34,
+    height: 34,
   },
   screenTitle: {
     ...typography.h1,
@@ -904,20 +951,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
   },
-  heroIconWrap: {
+  heroAvatarWrap: {
     width: 60,
     height: 60,
-    borderRadius: 18,
-    backgroundColor: colors.input,
-    borderWidth: 1,
+    borderRadius: 30,
+    backgroundColor: colors.sakuraSoft,
+    borderWidth: 1.5,
     borderColor: colors.sakuraBorder,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  heroIcon: {
-    width: 58,
-    height: 58,
+  heroAvatarImage: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+  },
+  heroAvatarInitials: {
+    fontSize: 21,
+    fontWeight: '700',
+    color: colors.sakura,
+    letterSpacing: 0.5,
   },
   heroProfile: {
     flex: 1,

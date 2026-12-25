@@ -103,6 +103,8 @@ export interface TelegramUserProfile {
   isVerified: boolean;
   dcId: number;
   hasPhoto: boolean;
+  /** Cached JPEG data URI (`data:image/jpeg;base64,...`) of the user's Telegram profile photo. */
+  photoDataUri?: string | null;
 }
 
 export interface INekoAuthClient {
@@ -228,6 +230,7 @@ export interface NekoClient {
   logOut(): Promise<void>;
   exportSession(): Promise<string>;
   getMe(forceRefresh?: boolean): Promise<TelegramUserProfile>;
+  getMyProfilePhotoDataUri?(): Promise<string | null>;
   getPrimaryDcId(): Promise<number>;
 
   // --- Update & Connection Subscriptions (returns unsubscribe fn) ---
