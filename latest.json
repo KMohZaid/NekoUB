@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
-  "versionName": "3.0.1",
-  "versionCode": 30001,
-  "tag": "v3.0.1",
-  "publishedAt": "2026-12-24T23:51:12.287Z",
-  "releaseUrl": "https://github.com/KMohZaid/NekoUB/releases/tag/v3.0.1",
+  "versionName": "3.0.2",
+  "versionCode": 30002,
+  "tag": "v3.0.2",
+  "publishedAt": "2026-12-25T00:21:33.826Z",
+  "releaseUrl": "https://github.com/KMohZaid/NekoUB/releases/tag/v3.0.2",
   "certSha256": "d6fc9da51aab743e5cc613f0dd906310b0e2b4ba3c05b8e8658e75b1c1511a7d",
-  "changelog": "- Persisted engine logs (`engine_logs` table) and `Commands Handled` count in SQLite so older logs and command stats survive stops, restarts, and app updates until manually cleared\n- Protected Clear Logs with a 10-second hold-to-confirm button and an explanatory note so diagnostic logs are never cleared accidentally\n- Protected Reconnect and Reload Plugins on Home with 3-second hold-to-confirm buttons and a warning that they can interrupt ongoing tasks\n- Added a quick Check for Updates button directly on the Home screen below Reconnect / Reload Plugins",
+  "changelog": "- The Home account card now displays your real Telegram profile photo (cached locally so it still shows when the userbot is stopped), with a clean initials avatar fallback if your account has no profile photo.\n- Moved the NekoUB app icon to the top-left header right beside the NekoUB title for a cleaner dashboard layout.",
   "apks": {
     "arm64-v8a": {
-      "fileName": "NekoUB-v3.0.1-arm64-release.apk",
-      "url": "https://github.com/KMohZaid/NekoUB/releases/download/v3.0.1/NekoUB-v3.0.1-arm64-release.apk",
-      "sha256": "842805670275770a5df7dc5ce2d7c9c09a470b8cfeff9bbb9f5313e8f17e94ae",
-      "sizeBytes": 45501428
+      "fileName": "NekoUB-v3.0.2-arm64-release.apk",
+      "url": "https://github.com/KMohZaid/NekoUB/releases/download/v3.0.2/NekoUB-v3.0.2-arm64-release.apk",
+      "sha256": "d5fcd54bb9fce9cb73bd492157932d6d049745df6156238cfc526d6356df12b9",
+      "sizeBytes": 45503016
     }
   }
 }
