@@ -42,7 +42,6 @@ import {
   X,
 } from 'lucide-react-native';
 import {
-  RESTRICTED_CHAT_ALLOWED_COMMANDS,
   RESTRICTED_CHAT_IDS,
   verifyRestrictedChatsPassphrase,
 } from '../../engine/chat-restrictions';
@@ -1074,7 +1073,7 @@ export function SettingsScreen(): React.JSX.Element {
               >
                 {config.restrictedChatsUnlocked
                   ? `Passphrase override is active for ${RESTRICTED_CHAT_IDS.length} hardcoded restricted chat(s). All enabled plugins and commands are permitted there.`
-                  : `To comply with anti-userbot chats, ${RESTRICTED_CHAT_IDS.length} hardcoded restricted chat(s) only allow ${RESTRICTED_CHAT_ALLOWED_COMMANDS.map((c) => `.${c}`).join(', ')} in simple mode (react, Done/Fail reply, or single sticker). Enter the passphrase to unlock full commands.`}
+                  : `To comply with anti-userbot chats, NekoUB is completely disabled in ${RESTRICTED_CHAT_IDS.length} hardcoded restricted chat(s) — no commands, message listeners, or automations will run there. Enter the passphrase to unlock.`}
               </Text>
             </View>
 
@@ -1508,7 +1507,7 @@ export function SettingsScreen(): React.JSX.Element {
         }
       >
         <Text style={styles.helperIntro}>
-          Restricted chats normally limit NekoUB to {RESTRICTED_CHAT_ALLOWED_COMMANDS.map((c) => `.${c}`).join(', ')} in simple mode so it does not violate anti-userbot rules. Enter the passphrase to disable these restrictions on this device.
+          Restricted chats completely disable NekoUB (no commands, listeners, or automations run there) so it does not violate anti-userbot rules. Enter the passphrase to disable these restrictions on this device.
         </Text>
         <FieldInput
           label="Restrictions Passphrase"

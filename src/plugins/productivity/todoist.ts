@@ -5,7 +5,6 @@
  * Zero React / React Native imports (portable engine code).
  */
 import type { Message } from '@mtcute/core';
-import { isChatRestricted } from '../../engine/chat-restrictions';
 import type { NekoConfig, Plugin, PluginContext } from '../../engine/types';
 import {
   actorPrefix,
@@ -1127,14 +1126,9 @@ function buildChatLabelName(chatTitle: string, chatId: number): string {
 async function handleTodoCommand(ctx: PluginContext): Promise<void> {
   const arg = (ctx.argsText ?? '').trim();
   const prefix = actorPrefix(ctx);
-  const restricted = ctx.isRestrictedChat ?? isChatRestricted(ctx.chatId, ctx.config);
 
   const listMatch = /^list(?:\s+(\S+))?$/i.exec(arg);
   if (listMatch) {
-    if (restricted) {
-      await sendResultFeedback(ctx, false);
-      return;
-    }
     const pageToken = listMatch[1];
     let page = 1;
     if (pageToken !== undefined) {
@@ -1153,21 +1147,15 @@ async function handleTodoCommand(ctx: PluginContext): Promise<void> {
 
   const parsed = parseTodoInput(arg);
   if (!parsed.title) {
-    if (restricted) {
-      await sendResultFeedback(ctx, false);
-      return;
-    }
     await ctx.respond(buildUsageText(prefix), { parseMode: 'html' });
     return;
   }
 
   if (parsed.title.length > MAX_TASK_CONTENT_LEN) {
-    if (!restricted) {
-      await ctx.send('title is more than 500 char', {
-        replyTo: ctx.message.id,
-        parseMode: 'html',
-      });
-    }
+    await ctx.send('title is more than 500 char', {
+      replyTo: ctx.message.id,
+      parseMode: 'html',
+    });
     await sendResultFeedback(ctx, false);
     return;
   }
@@ -1179,15 +1167,6 @@ async function handleTodoCommand(ctx: PluginContext): Promise<void> {
   } catch (err) {
     const reason = errorMessage(err);
     ctx.log('WARNING', `[TODOIST] Not configured: ${reason}`);
-    if (restricted) {
-      await logErrorToSavedMessages(
-        ctx,
-        `chat=${ctx.chatId} message=${ctx.message.id}\ntodo_message=${todoMessageLink}`,
-        reason,
-      );
-      await sendResultFeedback(ctx, false);
-      return;
-    }
     await ctx.respond(notConfiguredMessage(reason), { parseMode: 'html' });
     return;
   }

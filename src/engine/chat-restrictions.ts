@@ -2,25 +2,25 @@ import { verifyPluginPassphrase } from './plugin-lock';
 import type { NekoConfig, RestrictedChatInfo } from './types';
 
 /**
- * Hardcoded Telegram chat IDs where NekoUB restricts commands by default so it
+ * Hardcoded Telegram chat IDs where NekoUB is completely disabled by default
+ * (no commands, reactions, replies, listeners, callbacks, or automations) so it
  * complies with chats that prohibit userbots.
  *
  * Add additional Bot-API marked chat IDs (e.g. `-100...`) to this list as needed.
  */
-export const RESTRICTED_CHAT_IDS: readonly number[] = [-1001030085238] as const;
+export const RESTRICTED_CHAT_IDS: readonly number[] = [
+  -1003346545393,
+  -1001030085238,
+] as const;
 
 const RESTRICTED_CHAT_ID_SET = new Set<number>(RESTRICTED_CHAT_IDS);
 
 /**
  * Canonical command triggers allowed inside hardcoded restricted chats while
- * restrictions remain locked. Each allowed command runs in stealth/simple mode
- * (react only, brief Done/Fail reply, or a single sticker in reply).
+ * restrictions remain locked. Intentionally empty: NekoUB never handles any
+ * command (not even `.todo`, `.kang`, or `.sticker`) in restricted chats.
  */
-export const RESTRICTED_CHAT_ALLOWED_COMMANDS: readonly string[] = [
-  'todo',
-  'kang',
-  'sticker',
-] as const;
+export const RESTRICTED_CHAT_ALLOWED_COMMANDS: readonly string[] = [] as const;
 
 const RESTRICTED_CHAT_ALLOWED_SET = new Set<string>(RESTRICTED_CHAT_ALLOWED_COMMANDS);
 

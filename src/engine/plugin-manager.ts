@@ -1,7 +1,7 @@
 import type { Message } from '@mtcute/core';
 import type { INekoNativeBridge } from '../native/types';
 import { authorizeCommand, normalizeCommandName } from './access-policy';
-import { isChatRestricted, isCommandAllowedInRestrictedChat } from './chat-restrictions';
+import { isChatRestricted } from './chat-restrictions';
 import { OptionParseError, parseOptions } from './option-parser';
 import { createPluginContext } from './plugin-context';
 import type {
@@ -222,6 +222,11 @@ export class PluginManager {
     botClient: NekoClient | null,
     config: NekoConfig,
   ): Promise<boolean> {
+    // Hardcoded restricted chats completely disable the userbot unless unlocked in Settings.
+    if (isChatRestricted(message.chat.id, config)) {
+      return false;
+    }
+
     const selfId = client.selfId;
     let senderId: number | null = null;
     let senderType: string | null = null;
@@ -307,6 +312,11 @@ export class PluginManager {
     userClient: NekoClient,
     event: BotCallbackQueryEvent,
   ): Promise<void> {
+    const currentConfig = this.engine.stores?.settings?.get?.();
+    if (event.chatId != null && isChatRestricted(event.chatId, currentConfig)) {
+      return;
+    }
+
     const ownerId = userClient.selfId;
 
     for (const { plugin, def } of this.activeBotCallbacks) {
@@ -348,6 +358,8 @@ export class PluginManager {
     botClient: NekoClient | null,
     config: NekoConfig,
   ): Promise<boolean> {
+    if (isChatRestricted(message.chat.id, config)) return false;
+
     const rawText = message.text ?? '';
     const trimmed = rawText.trimStart();
     if (!trimmed) return false;
@@ -367,13 +379,6 @@ export class PluginManager {
 
     const { plugin, command } = indexed;
     if (command.ignoreScheduled && message.isScheduled) return false;
-
-    // Hardcoded restricted chats only allow `.todo`, `.kang`, and `.sticker`
-    // unless unlocked via passphrase in Settings.
-    const restrictedChat = isChatRestricted(message.chat.id, config);
-    if (restrictedChat && !isCommandAllowedInRestrictedChat(command.trigger)) {
-      return false;
-    }
 
     const effectiveUserId = isOwnerMsg && ownerId !== null ? ownerId : senderId;
 
@@ -408,17 +413,7 @@ export class PluginManager {
     } catch (err) {
       if (err instanceof OptionParseError) {
         try {
-          if (restrictedChat) {
-            // Keep restricted chats stealthy: react only, or brief "Fail" reply if reactions are disabled.
-            try {
-              await client.sendReaction(message.chat.id, message.id, '👎');
-            } catch {
-              await client.sendText(message.chat.id, 'Fail', {
-                replyTo: message,
-                parseMode: 'disabled',
-              });
-            }
-          } else if (decision.isOwner) {
+          if (decision.isOwner) {
             await client.editMessage({
               chatId: message.chat.id,
               message,

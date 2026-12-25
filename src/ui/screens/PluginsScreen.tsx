@@ -32,10 +32,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react-native';
-import {
-  RESTRICTED_CHAT_ALLOWED_COMMANDS,
-  buildTelegramChatDeepLinks,
-} from '../../engine/chat-restrictions';
+import { buildTelegramChatDeepLinks } from '../../engine/chat-restrictions';
 import { verifyPluginPassphrase } from '../../engine/plugin-lock';
 import type {
   CommandDef,
@@ -162,9 +159,6 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
   );
   const restrictedChats = snapshot.restrictedChats ?? [];
   const restrictionsUnlocked = Boolean(config.restrictedChatsUnlocked);
-  const allowedCmdsLabel = RESTRICTED_CHAT_ALLOWED_COMMANDS.map(
-    (cmd) => `${primaryPrefix}${cmd}`,
-  ).join(', ');
 
   useEffect(() => {
     if (snapshot.state === 'running' && restrictedChats.length === 0) {
@@ -551,7 +545,7 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
                 <Text style={styles.restrictedSubtitle}>
                   {restrictionsUnlocked
                     ? 'Passphrase override active — all enabled plugins work normally'
-                    : `Only ${allowedCmdsLabel} run in restricted chats`}
+                    : 'Userbot is completely disabled in restricted chats'}
                 </Text>
               </View>
               {snapshot.state === 'running' ? (
@@ -575,7 +569,7 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
             <Text style={styles.restrictedBody}>
               {restrictionsUnlocked
                 ? 'Chat restrictions have been unlocked in Settings. You can re-lock them anytime from Settings → Chat Restrictions.'
-                : `Some chats do not allow userbots. To stay compliant, NekoUB ignores all other commands and automations in restricted chats and only allows ${allowedCmdsLabel} in simple mode (react only, brief Done/Fail reply, or one sticker in reply).`}
+                : 'Some chats do not allow userbots. To stay compliant, NekoUB is completely disabled in restricted chats — no commands, reactions, message listeners, or automations will run there.'}
             </Text>
 
             {restrictedChats.length > 0 ? (

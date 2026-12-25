@@ -1,4 +1,4 @@
-import type { Message } from '@mtcute/core';
+import type { Long, Message } from '@mtcute/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
   RESTRICTED_CHAT_ALLOWED_COMMANDS,
@@ -19,16 +19,15 @@ import {
   type NekoClient,
   type NekoConfig,
   type Plugin,
-  type PluginContext,
   type PluginHostContext,
 } from '../../src/engine/types';
 import type { INekoNativeBridge } from '../../src/native/types';
-import { createStickerPlugin } from '../../src/plugins/media-stickers/sticker';
 import { runSchedulerTick } from '../../src/plugins/productivity/automessages';
-import { todoistPlugin } from '../../src/plugins/productivity/todoist';
 import { exportSettingsToJson, parseImportedSettingsJson } from '../../src/ui/constants/presets';
 
-const TARGET_RESTRICTED_CHAT = -1001030085238;
+const RESTRICTED_CHAT_A = -1003346545393;
+const RESTRICTED_CHAT_B = -1001030085238;
+const ALL_RESTRICTED_CHATS = [RESTRICTED_CHAT_A, RESTRICTED_CHAT_B] as const;
 const NORMAL_CHAT = -1009999999999;
 
 function makeStubNative(): INekoNativeBridge {
@@ -85,26 +84,32 @@ function makeMockAccessStore(): AccessStore {
 }
 
 describe('hardcoded chat restrictions policy', () => {
-  it('hardcodes -1001030085238 and allows strictly todo, kang, and sticker', () => {
-    expect(RESTRICTED_CHAT_IDS).toContain(TARGET_RESTRICTED_CHAT);
-    expect([...RESTRICTED_CHAT_ALLOWED_COMMANDS]).toEqual(['todo', 'kang', 'sticker']);
+  it('hardcodes -1003346545393 and -1001030085238 and blocks every command (even todo, kang, sticker)', () => {
+    expect(RESTRICTED_CHAT_IDS).toContain(RESTRICTED_CHAT_A);
+    expect(RESTRICTED_CHAT_IDS).toContain(RESTRICTED_CHAT_B);
+    expect([...RESTRICTED_CHAT_ALLOWED_COMMANDS]).toEqual([]);
 
     const lockedCfg: NekoConfig = { ...DEFAULT_NEKO_CONFIG, restrictedChatsUnlocked: false };
-    expect(isChatRestricted(TARGET_RESTRICTED_CHAT, lockedCfg)).toBe(true);
     expect(isChatRestricted(NORMAL_CHAT, lockedCfg)).toBe(false);
 
-    expect(canRunCommandInChat(TARGET_RESTRICTED_CHAT, 'todo', lockedCfg)).toBe(true);
-    expect(canRunCommandInChat(TARGET_RESTRICTED_CHAT, 'kang', lockedCfg)).toBe(true);
-    expect(canRunCommandInChat(TARGET_RESTRICTED_CHAT, 'sticker', lockedCfg)).toBe(true);
-    expect(canRunCommandInChat(TARGET_RESTRICTED_CHAT, 'ping', lockedCfg)).toBe(false);
-    expect(canRunCommandInChat(TARGET_RESTRICTED_CHAT, 'help', lockedCfg)).toBe(false);
-    expect(canRunCommandInChat(TARGET_RESTRICTED_CHAT, 'packs', lockedCfg)).toBe(false);
-    expect(canRunCommandInChat(TARGET_RESTRICTED_CHAT, 'ai', lockedCfg)).toBe(false);
+    for (const chatId of ALL_RESTRICTED_CHATS) {
+      expect(isChatRestricted(chatId, lockedCfg)).toBe(true);
+      expect(canRunCommandInChat(chatId, 'todo', lockedCfg)).toBe(false);
+      expect(canRunCommandInChat(chatId, 'kang', lockedCfg)).toBe(false);
+      expect(canRunCommandInChat(chatId, 'sticker', lockedCfg)).toBe(false);
+      expect(canRunCommandInChat(chatId, 'ping', lockedCfg)).toBe(false);
+      expect(canRunCommandInChat(chatId, 'help', lockedCfg)).toBe(false);
+      expect(canRunCommandInChat(chatId, 'packs', lockedCfg)).toBe(false);
+      expect(canRunCommandInChat(chatId, 'ai', lockedCfg)).toBe(false);
+    }
 
     const unlockedCfg: NekoConfig = { ...DEFAULT_NEKO_CONFIG, restrictedChatsUnlocked: true };
-    expect(isChatRestricted(TARGET_RESTRICTED_CHAT, unlockedCfg)).toBe(false);
-    expect(canRunCommandInChat(TARGET_RESTRICTED_CHAT, 'ping', unlockedCfg)).toBe(true);
-    expect(canRunCommandInChat(TARGET_RESTRICTED_CHAT, 'help', unlockedCfg)).toBe(true);
+    for (const chatId of ALL_RESTRICTED_CHATS) {
+      expect(isChatRestricted(chatId, unlockedCfg)).toBe(false);
+      expect(canRunCommandInChat(chatId, 'todo', unlockedCfg)).toBe(true);
+      expect(canRunCommandInChat(chatId, 'ping', unlockedCfg)).toBe(true);
+      expect(canRunCommandInChat(chatId, 'help', unlockedCfg)).toBe(true);
+    }
   });
 
   it('verifies restricted chats passphrase with SHA-256', () => {
@@ -117,14 +122,21 @@ describe('hardcoded chat restrictions policy', () => {
 
   it('builds Telegram deep links for both public usernames and private supergroup IDs', () => {
     expect(
-      buildTelegramChatDeepLinks({ chatId: TARGET_RESTRICTED_CHAT, username: '@ExampleGroup' }),
+      buildTelegramChatDeepLinks({ chatId: RESTRICTED_CHAT_B, username: '@ExampleGroup' }),
     ).toEqual({
       primary: 'tg://resolve?domain=ExampleGroup',
       fallback: 'https://t.me/ExampleGroup',
     });
 
     expect(
-      buildTelegramChatDeepLinks({ chatId: TARGET_RESTRICTED_CHAT, username: null }),
+      buildTelegramChatDeepLinks({ chatId: RESTRICTED_CHAT_A, username: null }),
+    ).toEqual({
+      primary: 'tg://openmessage?chat_id=3346545393',
+      fallback: 'https://t.me/c/3346545393/1',
+    });
+
+    expect(
+      buildTelegramChatDeepLinks({ chatId: RESTRICTED_CHAT_B, username: null }),
     ).toEqual({
       primary: 'tg://openmessage?chat_id=1030085238',
       fallback: 'https://t.me/c/1030085238/1',
@@ -137,7 +149,7 @@ describe('hardcoded chat restrictions policy', () => {
       restrictedChatsUnlocked: true,
       cachedRestrictedChats: [
         {
-          chatId: TARGET_RESTRICTED_CHAT,
+          chatId: RESTRICTED_CHAT_A,
           title: 'Test Group',
           username: 'testgroup',
           photoDataUri: 'data:image/jpeg;base64,abc',
@@ -169,12 +181,13 @@ describe('hardcoded chat restrictions policy', () => {
 });
 
 describe('PluginManager enforcement in restricted chats', () => {
-  it('blocks non-allowed commands and listeners while locked, allows todo/kang/sticker, and keeps option parse errors stealthy', async () => {
+  it('blocks ALL commands (including todo/kang/sticker/invalid flags), listeners, and bot callbacks in both restricted chats while locked', async () => {
     const pingHandler = vi.fn();
     const todoHandler = vi.fn();
     const kangHandler = vi.fn();
     const stickerHandler = vi.fn();
     const listenerHandler = vi.fn();
+    const callbackHandler = vi.fn();
 
     const testPlugin: Plugin = {
       id: 'test_restricted',
@@ -197,202 +210,122 @@ describe('PluginManager enforcement in restricted chats', () => {
           handler: listenerHandler,
         },
       ],
+      botCallbacks: [
+        {
+          id: 'cb',
+          prefix: 'test:',
+          handler: callbackHandler,
+        },
+      ],
+    };
+
+    let currentConfig: NekoConfig = {
+      ...DEFAULT_NEKO_CONFIG,
+      restrictedChatsUnlocked: false,
+      enabledPlugins: { ...DEFAULT_NEKO_CONFIG.enabledPlugins, test_restricted: true },
     };
 
     const client = makeMockClient();
     const engine = {
       log: vi.fn(),
-      stores: { access: makeMockAccessStore() },
+      stores: {
+        access: makeMockAccessStore(),
+        settings: { get: () => currentConfig },
+      },
     } as unknown as INekoEngine;
 
     const pm = new PluginManager(engine, makeStubNative());
     pm.registerAll([testPlugin]);
-    const lockedCfg: NekoConfig = {
-      ...DEFAULT_NEKO_CONFIG,
-      restrictedChatsUnlocked: false,
-      enabledPlugins: { ...DEFAULT_NEKO_CONFIG.enabledPlugins, test_restricted: true },
-    };
-    await pm.activateAll(client, null, lockedCfg);
+    await pm.activateAll(client, client, currentConfig);
 
-    // 1. Disallowed command `.ping` is ignored silently, and listener does not fire
-    const pingDispatched = await pm.handleMessage(
-      makeFakeMessage('.ping', TARGET_RESTRICTED_CHAT),
-      false,
-      client,
-      null,
-      lockedCfg,
-    );
-    expect(pingDispatched).toBe(false);
+    // 1. Every command (including .todo, .kang, .sticker, .ping, invalid flags),
+    //    every message listener, and every bot callback is ignored completely in both chats.
+    for (const chatId of ALL_RESTRICTED_CHATS) {
+      for (const cmdText of [
+        '.ping',
+        '.todo buy milk',
+        '.kang',
+        '.kang --unknown-flag',
+        '.sticker',
+      ]) {
+        const dispatched = await pm.handleMessage(
+          makeFakeMessage(cmdText, chatId),
+          false,
+          client,
+          client,
+          currentConfig,
+        );
+        expect(dispatched).toBe(false);
+      }
+
+      await pm.handleBotCallbackQuery(client, client, {
+        queryId: 1n as unknown as Long,
+        userId: 1,
+        data: 'test:click',
+        chatId,
+        messageId: 100,
+      });
+    }
+
     expect(pingHandler).not.toHaveBeenCalled();
+    expect(todoHandler).not.toHaveBeenCalled();
+    expect(kangHandler).not.toHaveBeenCalled();
+    expect(stickerHandler).not.toHaveBeenCalled();
     expect(listenerHandler).not.toHaveBeenCalled();
+    expect(callbackHandler).not.toHaveBeenCalled();
     expect(client.sendText).not.toHaveBeenCalled();
     expect(client.editMessage).not.toHaveBeenCalled();
+    expect(client.sendReaction).not.toHaveBeenCalled();
 
-    // 2. Allowed commands `.todo`, `.kang`, `.sticker` run with `ctx.isRestrictedChat === true`
+    // 2. Normal chats continue working while restricted chats stay locked
     expect(
       await pm.handleMessage(
-        makeFakeMessage('.todo buy milk', TARGET_RESTRICTED_CHAT),
+        makeFakeMessage('.todo buy milk', NORMAL_CHAT),
         false,
         client,
-        null,
-        lockedCfg,
+        client,
+        currentConfig,
       ),
     ).toBe(true);
     expect(todoHandler).toHaveBeenCalledTimes(1);
-    expect((todoHandler.mock.calls[0][0] as PluginContext).isRestrictedChat).toBe(true);
-
-    expect(
-      await pm.handleMessage(
-        makeFakeMessage('.kang', TARGET_RESTRICTED_CHAT),
-        false,
-        client,
-        null,
-        lockedCfg,
-      ),
-    ).toBe(true);
-    expect(kangHandler).toHaveBeenCalledTimes(1);
-
-    expect(
-      await pm.handleMessage(
-        makeFakeMessage('.sticker', TARGET_RESTRICTED_CHAT),
-        false,
-        client,
-        null,
-        lockedCfg,
-      ),
-    ).toBe(true);
-    expect(stickerHandler).toHaveBeenCalledTimes(1);
-
-    // 3. Invalid flag on `.kang` reacts 👎 instead of editing message with HTML error banner
-    expect(
-      await pm.handleMessage(
-        makeFakeMessage('.kang --unknown-flag', TARGET_RESTRICTED_CHAT, 105),
-        false,
-        client,
-        null,
-        lockedCfg,
-      ),
-    ).toBe(true);
-    expect(client.sendReaction).toHaveBeenCalledWith(TARGET_RESTRICTED_CHAT, 105, '👎');
-    expect(client.editMessage).not.toHaveBeenCalled();
-
-    // 4. Once unlocked in Settings, `.ping` and listeners both work in `-1001030085238`
-    const unlockedCfg: NekoConfig = { ...lockedCfg, restrictedChatsUnlocked: true };
-    expect(
-      await pm.handleMessage(
-        makeFakeMessage('.ping', TARGET_RESTRICTED_CHAT),
-        false,
-        client,
-        null,
-        unlockedCfg,
-      ),
-    ).toBe(true);
-    expect(pingHandler).toHaveBeenCalledTimes(1);
     expect(listenerHandler).toHaveBeenCalledTimes(1);
+
+    // 3. Once unlocked via Settings passphrase, commands, listeners, and callbacks work in both restricted chats
+    currentConfig = { ...currentConfig, restrictedChatsUnlocked: true };
+    for (const chatId of ALL_RESTRICTED_CHATS) {
+      expect(
+        await pm.handleMessage(
+          makeFakeMessage('.ping', chatId),
+          false,
+          client,
+          client,
+          currentConfig,
+        ),
+      ).toBe(true);
+
+      await pm.handleBotCallbackQuery(client, client, {
+        queryId: 2n as unknown as Long,
+        userId: 1,
+        data: 'test:click',
+        chatId,
+        messageId: 101,
+      });
+    }
+
+    expect(pingHandler).toHaveBeenCalledTimes(ALL_RESTRICTED_CHATS.length);
+    expect(callbackHandler).toHaveBeenCalledTimes(ALL_RESTRICTED_CHATS.length);
   });
 });
 
-describe('stealth behavior of allowed commands and automessages in restricted chats', () => {
-  it('keeps .todo list and empty .todo stealthy (reacts 👎 only, no usage/list messages)', async () => {
-    const react = vi.fn().mockResolvedValue(true);
-    const respond = vi.fn();
-    const send = vi.fn();
-    const baseCtx = {
-      chatId: TARGET_RESTRICTED_CHAT,
-      senderId: 1,
-      message: makeFakeMessage('.todo list', TARGET_RESTRICTED_CHAT),
-      trigger: 'todo',
-      matchedPrefix: '.',
-      rawText: '.todo list',
-      argsText: 'list',
-      actorIsOwner: true,
-      accessRoute: 'owner' as const,
-      isRestrictedChat: true,
-      config: { ...DEFAULT_NEKO_CONFIG, todoistApiToken: 'tok', restrictedChatsUnlocked: false },
-      getConfig: (k: keyof NekoConfig) =>
-        k === 'todoistApiToken' ? 'tok' : DEFAULT_NEKO_CONFIG[k],
-      react,
-      respond,
-      send,
-      log: vi.fn(),
-      client: makeMockClient(),
-    } as unknown as PluginContext;
-
-    const todoCmd = todoistPlugin.commands[0];
-    await todoCmd.handler(baseCtx);
-    expect(react).toHaveBeenCalledWith('👎');
-    expect(respond).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-
-    // Empty .todo should also react 👎 instead of sending buildUsageText
-    react.mockClear();
-    await todoCmd.handler({ ...baseCtx, rawText: '.todo', argsText: '' } as PluginContext);
-    expect(react).toHaveBeenCalledWith('👎');
-    expect(respond).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it('keeps .kang and .sticker stealthy on missing reply (reacts 👎, no text wall)', async () => {
-    const stickerPlugin = createStickerPlugin();
-    const kangCmd = stickerPlugin.commands.find((c) => c.trigger === 'kang')!;
-    const stickerCmd = stickerPlugin.commands.find((c) => c.trigger === 'sticker')!;
-
-    const client = makeMockClient();
-    const react = vi.fn().mockResolvedValue(true);
-    const respond = vi.fn();
-    const send = vi.fn();
-
-    const makeCtx = (trigger: string) =>
-      ({
-        chatId: TARGET_RESTRICTED_CHAT,
-        senderId: 1,
-        message: makeFakeMessage(`.${trigger}`, TARGET_RESTRICTED_CHAT),
-        trigger,
-        matchedPrefix: '.',
-        rawText: `.${trigger}`,
-        argsText: '',
-        options: {
-          values: {},
-          positional: [],
-          rawTail: '',
-          getString: () => undefined,
-          getNumber: () => undefined,
-          getBoolean: (_n: string, fb = false) => fb,
-          getArray: () => [],
-        },
-        actorIsOwner: true,
-        accessRoute: 'owner' as const,
-        isRestrictedChat: true,
-        config: { ...DEFAULT_NEKO_CONFIG, restrictedChatsUnlocked: false },
-        native: makeStubNative(),
-        client,
-        getReply: vi.fn().mockResolvedValue(null),
-        react,
-        respond,
-        send,
-        log: vi.fn(),
-      }) as unknown as PluginContext;
-
-    await kangCmd.handler(makeCtx('kang'));
-    expect(react).toHaveBeenCalledWith('👎', expect.anything());
-    expect(respond).not.toHaveBeenCalled();
-    expect(client.replyText).not.toHaveBeenCalled();
-
-    react.mockClear();
-    await stickerCmd.handler(makeCtx('sticker'));
-    expect(react).toHaveBeenCalledWith('👎', expect.anything());
-    expect(respond).not.toHaveBeenCalled();
-    expect(client.replyText).not.toHaveBeenCalled();
-  });
-
-  it('skips scheduled automessages in restricted chats while locked', async () => {
+describe('automessages scheduler enforcement in restricted chats', () => {
+  it('skips scheduled automessages in both restricted chats while locked and sends after unlock', async () => {
     const now = 1_700_000_000;
-    const rule: AutomationRule = {
-      chatId: TARGET_RESTRICTED_CHAT,
-      id: 1,
+    const makeRule = (chatId: number, id: number): AutomationRule => ({
+      chatId,
+      id,
       kind: 'every',
       matchText: '',
-      output: 'Scheduled spam',
+      output: 'Scheduled message',
       flagTag: false,
       flagReply: false,
       flagExact: false,
@@ -403,11 +336,12 @@ describe('stealth behavior of allowed commands and automessages in restricted ch
       nextRun: now - 5,
       lastFired: null,
       createdAt: now - 120,
-    };
+    });
 
+    const rules = [makeRule(RESTRICTED_CHAT_A, 1), makeRule(RESTRICTED_CHAT_B, 2)];
     const updateSchedule = vi.fn().mockResolvedValue(undefined);
     const automationsStore: AutomationsStore = {
-      listDueScheduled: vi.fn().mockResolvedValue([rule]),
+      listDueScheduled: vi.fn().mockResolvedValue(rules),
       updateSchedule,
       remove: vi.fn().mockResolvedValue(true),
     } as unknown as AutomationsStore;
@@ -430,9 +364,8 @@ describe('stealth behavior of allowed commands and automessages in restricted ch
 
     await runSchedulerTick(host, now);
     expect(client.sendText).not.toHaveBeenCalled();
-    expect(updateSchedule).toHaveBeenCalledTimes(1);
+    expect(updateSchedule).toHaveBeenCalledTimes(2);
 
-    // Once unlocked, scheduled message sends normally
     const unlockedCfg: NekoConfig = { ...lockedCfg, restrictedChatsUnlocked: true };
     const unlockedHost: PluginHostContext = {
       ...host,
@@ -445,6 +378,6 @@ describe('stealth behavior of allowed commands and automessages in restricted ch
       } as unknown as INekoEngine,
     };
     await runSchedulerTick(unlockedHost, now);
-    expect(client.sendText).toHaveBeenCalledTimes(1);
+    expect(client.sendText).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,6 +1,6 @@
 import type { INekoNativeBridge } from '../native/types';
 import { formatUptime } from '../utils/text';
-import { RESTRICTED_CHAT_IDS } from './chat-restrictions';
+import { RESTRICTED_CHAT_IDS, isChatRestricted } from './chat-restrictions';
 import { isUnauthorizedSessionError } from './error-utils';
 import { LogBus } from './log-bus';
 import { PluginManager } from './plugin-manager';
@@ -349,9 +349,11 @@ export class NekoEngine implements INekoEngine {
       this.currentState = 'running';
       this.currentConnectionState = 'connected';
 
-      // Configure Telegram log forwarding if debugChatId is set
+      // Configure Telegram log forwarding if debugChatId is set (never forward into restricted chats)
       this.logBus.configureTelegramForwarding({
-        chatId: latestConfig.debugChatId,
+        chatId: isChatRestricted(latestConfig.debugChatId, latestConfig)
+          ? 0
+          : latestConfig.debugChatId,
         level: latestConfig.debugLogLevel,
         getClient: () => this.userClient,
         reason,
@@ -471,7 +473,7 @@ export class NekoEngine implements INekoEngine {
     );
 
     this.logBus.configureTelegramForwarding({
-      chatId: config.debugChatId,
+      chatId: isChatRestricted(config.debugChatId, config) ? 0 : config.debugChatId,
       level: config.debugLogLevel,
       getClient: () => this.userClient,
       reason: 'restarted',
