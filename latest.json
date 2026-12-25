@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
-  "versionName": "3.0.2",
-  "versionCode": 30002,
-  "tag": "v3.0.2",
-  "publishedAt": "2026-12-25T00:21:33.826Z",
-  "releaseUrl": "https://github.com/KMohZaid/NekoUB/releases/tag/v3.0.2",
+  "versionName": "3.0.3",
+  "versionCode": 30003,
+  "tag": "v3.0.3",
+  "publishedAt": "2026-12-25T11:48:51.424Z",
+  "releaseUrl": "https://github.com/KMohZaid/NekoUB/releases/tag/v3.0.3",
   "certSha256": "d6fc9da51aab743e5cc613f0dd906310b0e2b4ba3c05b8e8658e75b1c1511a7d",
-  "changelog": "- The Home account card now displays your real Telegram profile photo (cached locally so it still shows when the userbot is stopped), with a clean initials avatar fallback if your account has no profile photo.\n- Moved the NekoUB app icon to the top-left header right beside the NekoUB title for a cleaner dashboard layout.",
+  "changelog": "- Added built-in protection for chats that strictly disallow userbots (including `-1001030085238`): by default, all other commands and automations are ignored there, and only `.todo`, `.kang`, and `.sticker` are handled.\n- Kept `.todo`, `.kang`, and `.sticker` minimal inside restricted chats so they only react, send a short Done/Fail reply if reactions are off, or reply with a single sticker instead of verbose bot messages or lists.\n- Added a Restricted Chats Policy banner at the top of the Plugins tab; if your account is a member of any restricted chat, it lists each chat with its photo, title, username, and ID, and tapping a chat opens it directly in Telegram.\n- Added a Chat Restrictions section in Settings where you can unlock or re-lock restricted chat limits using the unlock passphrase.\n- Added a one-time \"Run me if you can handle the risk\" usage notice popup explaining responsible use, checking group rules or verifying with admins before running commands, how to report strict anti-userbot chats to Zaidu (`@SaudagarAli`), a short reading timer before accepting, a Remind Me Later option, and a Reset Usage Notice button in Settings.",
   "apks": {
     "arm64-v8a": {
-      "fileName": "NekoUB-v3.0.2-arm64-release.apk",
-      "url": "https://github.com/KMohZaid/NekoUB/releases/download/v3.0.2/NekoUB-v3.0.2-arm64-release.apk",
-      "sha256": "d5fcd54bb9fce9cb73bd492157932d6d049745df6156238cfc526d6356df12b9",
-      "sizeBytes": 45503016
+      "fileName": "NekoUB-v3.0.3-arm64-release.apk",
+      "url": "https://github.com/KMohZaid/NekoUB/releases/download/v3.0.3/NekoUB-v3.0.3-arm64-release.apk",
+      "sha256": "a51c98124f55ac0b985d21bbda6f20568ed682cd1befe4a44486ac7ac8ab08db",
+      "sizeBytes": 45515496
     }
   }
 }
