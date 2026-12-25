@@ -2,6 +2,7 @@ import type { Message } from '@mtcute/core';
 import type { INekoNativeBridge } from '../native/types';
 import { splitHtmlMessage } from '../utils/html';
 import { splitTextIntoChunks } from '../utils/text';
+import { isChatRestricted } from './chat-restrictions';
 import type {
   AccessRoute,
   INekoEngine,
@@ -214,6 +215,7 @@ export function createPluginContext(params: CreatePluginContextParams): PluginCo
     options,
     actorIsOwner,
     accessRoute,
+    isRestrictedChat: isChatRestricted(chatId, config),
     config,
     native,
     getConfig<K extends keyof NekoConfig>(key: K): NekoConfig[K] {

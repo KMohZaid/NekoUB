@@ -1,6 +1,7 @@
 import type { Message } from '@mtcute/core';
 import type { INekoNativeBridge } from '../native/types';
 import { authorizeCommand, normalizeCommandName } from './access-policy';
+import { isChatRestricted, isCommandAllowedInRestrictedChat } from './chat-restrictions';
 import { OptionParseError, parseOptions } from './option-parser';
 import { createPluginContext } from './plugin-context';
 import type {
@@ -357,6 +358,13 @@ export class PluginManager {
     const { plugin, command } = indexed;
     if (command.ignoreScheduled && message.isScheduled) return false;
 
+    // Hardcoded restricted chats only allow `.todo`, `.kang`, and `.sticker`
+    // unless unlocked via passphrase in Settings.
+    const restrictedChat = isChatRestricted(message.chat.id, config);
+    if (restrictedChat && !isCommandAllowedInRestrictedChat(command.trigger)) {
+      return false;
+    }
+
     const effectiveUserId = isOwnerMsg && ownerId !== null ? ownerId : senderId;
     const decision = await authorizeCommand({
       store: this.engine.stores.access,
@@ -384,7 +392,17 @@ export class PluginManager {
     } catch (err) {
       if (err instanceof OptionParseError) {
         try {
-          if (decision.isOwner) {
+          if (restrictedChat) {
+            // Keep restricted chats stealthy: react only, or brief "Fail" reply if reactions are disabled.
+            try {
+              await client.sendReaction(message.chat.id, message.id, '👎');
+            } catch {
+              await client.sendText(message.chat.id, 'Fail', {
+                replyTo: message,
+                parseMode: 'disabled',
+              });
+            }
+          } else if (decision.isOwner) {
             await client.editMessage({
               chatId: message.chat.id,
               message,
@@ -450,6 +468,10 @@ export class PluginManager {
     botClient: NekoClient | null,
     config: NekoConfig,
   ): Promise<void> {
+    if (isChatRestricted(message.chat.id, config)) {
+      return;
+    }
+
     let isBotSender = false;
     try {
       isBotSender = message.sender.type === 'user' && Boolean(message.sender.isBot);

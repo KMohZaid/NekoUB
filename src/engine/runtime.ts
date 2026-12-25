@@ -1,5 +1,6 @@
 import type { INekoNativeBridge } from '../native/types';
 import { formatUptime } from '../utils/text';
+import { RESTRICTED_CHAT_IDS } from './chat-restrictions';
 import { isUnauthorizedSessionError } from './error-utils';
 import { LogBus } from './log-bus';
 import { PluginManager } from './plugin-manager';
@@ -17,6 +18,7 @@ import type {
   NekoConfig,
   Plugin,
   PluginRuntimeInfo,
+  RestrictedChatInfo,
   RunningTaskEntry,
   TelegramUserProfile,
 } from './types';
@@ -162,7 +164,25 @@ export class NekoEngine implements INekoEngine {
       runningTaskCount: this.taskRegistry.size,
       lastError: this.lastError,
       plugins: this.pluginManager.getRuntimeInfos(config),
+      restrictedChats: config.cachedRestrictedChats ?? [],
     };
+  }
+
+  async refreshRestrictedChats(): Promise<RestrictedChatInfo[]> {
+    const client = this.userClient;
+    const fetchJoined = client?.getJoinedRestrictedChats?.bind(client);
+    if (!client?.isConnected || !fetchJoined) {
+      return this.stores.settings.get().cachedRestrictedChats ?? [];
+    }
+    try {
+      const chats = await fetchJoined(RESTRICTED_CHAT_IDS);
+      await this.stores.settings.update({ cachedRestrictedChats: chats });
+      return chats;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.log('WARNING', 'engine', `Could not refresh restricted chats: ${msg}`);
+      return this.stores.settings.get().cachedRestrictedChats ?? [];
+    }
   }
 
   subscribe(listener: (snapshot: EngineSnapshot) => void): () => void {
@@ -250,6 +270,7 @@ export class NekoEngine implements INekoEngine {
         this.dialogsWarmupTimer = null;
         if (this.currentState === 'running' && this.userClient?.isConnected) {
           void this.userClient.getDialogs({ limit: 30 }).catch(() => {});
+          void this.refreshRestrictedChats().catch(() => {});
         }
       }, 5_000);
 

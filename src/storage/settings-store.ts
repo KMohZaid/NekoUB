@@ -159,6 +159,8 @@ function cloneDefaultConfig(): NekoConfig {
   return {
     ...DEFAULT_NEKO_CONFIG,
     enabledPlugins: { ...DEFAULT_NEKO_CONFIG.enabledPlugins },
+    unlockedPlugins: { ...DEFAULT_NEKO_CONFIG.unlockedPlugins },
+    cachedRestrictedChats: [],
     aiProviders: [...DEFAULT_NEKO_CONFIG.aiProviders],
     groqApiKeys: [...DEFAULT_NEKO_CONFIG.groqApiKeys],
   };
@@ -216,6 +218,9 @@ export class NekoSettingsStore implements SettingsStore {
     }
     if (!Array.isArray(merged.aiProviders)) merged.aiProviders = [];
     if (!Array.isArray(merged.groqApiKeys)) merged.groqApiKeys = [];
+    if (!Array.isArray(merged.cachedRestrictedChats)) merged.cachedRestrictedChats = [];
+    merged.restrictedChatsUnlocked = Boolean(merged.restrictedChatsUnlocked);
+    merged.usageNoticeAccepted = Boolean(merged.usageNoticeAccepted);
 
     // One-time upgrade migration from v2.0.0-v2.0.2 where `aggressiveKeepAlive` defaulted to false.
     // Enables CPU & Wi-Fi WakeLock automatically for existing installs (essential under Android
@@ -247,6 +252,8 @@ export class NekoSettingsStore implements SettingsStore {
     return {
       ...this.config,
       enabledPlugins: { ...this.config.enabledPlugins },
+      unlockedPlugins: { ...this.config.unlockedPlugins },
+      cachedRestrictedChats: (this.config.cachedRestrictedChats ?? []).map((c) => ({ ...c })),
       aiProviders: this.config.aiProviders.map((p) => ({ ...p })),
       groqApiKeys: [...this.config.groqApiKeys],
     };
@@ -259,6 +266,12 @@ export class NekoSettingsStore implements SettingsStore {
       enabledPlugins: patch.enabledPlugins
         ? { ...this.config.enabledPlugins, ...patch.enabledPlugins }
         : { ...this.config.enabledPlugins },
+      unlockedPlugins: patch.unlockedPlugins
+        ? { ...this.config.unlockedPlugins, ...patch.unlockedPlugins }
+        : { ...this.config.unlockedPlugins },
+      cachedRestrictedChats: patch.cachedRestrictedChats
+        ? patch.cachedRestrictedChats.map((c) => ({ ...c }))
+        : (this.config.cachedRestrictedChats ?? []).map((c) => ({ ...c })),
       aiProviders: patch.aiProviders
         ? patch.aiProviders.map((p) => ({ ...p }))
         : this.config.aiProviders.map((p) => ({ ...p })),

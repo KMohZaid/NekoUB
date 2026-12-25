@@ -98,6 +98,7 @@ export function mapPluginCategoryToFilter(category: PluginCategory): PluginFilte
 export type SettingsSectionId =
   | 'core'
   | 'permissions'
+  | 'restrictions'
   | 'stickers'
   | 'ai'
   | 'tts'

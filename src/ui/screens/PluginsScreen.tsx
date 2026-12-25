@@ -1,6 +1,8 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +18,7 @@ import {
   CheckSquare,
   Clock,
   Compass,
+  ExternalLink,
   FlaskConical,
   Lock,
   Mic,
@@ -23,16 +26,23 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  ShieldAlert,
+  ShieldCheck,
   Sticker,
   Wrench,
   X,
 } from 'lucide-react-native';
+import {
+  RESTRICTED_CHAT_ALLOWED_COMMANDS,
+  buildTelegramChatDeepLinks,
+} from '../../engine/chat-restrictions';
 import { verifyPluginPassphrase } from '../../engine/plugin-lock';
 import type {
   CommandDef,
   PluginCategory,
   PluginRuntimeInfo,
   PluginStatus,
+  RestrictedChatInfo,
 } from '../../engine/types';
 import {
   PLUGIN_FILTER_TABS,
@@ -106,13 +116,29 @@ function getStatusBadge(status: PluginStatus): { label: string; tone: BadgeTone 
   }
 }
 
+function getChatInitials(title: string): string {
+  const parts = title.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'TG';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
 export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React.JSX.Element {
-  const { engine, snapshot, config, setPluginEnabled, updateConfig, reloadPlugins } = useEngine();
+  const {
+    engine,
+    snapshot,
+    config,
+    setPluginEnabled,
+    updateConfig,
+    reloadPlugins,
+    refreshRestrictedChats,
+  } = useEngine();
   const [search, setSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState<PluginFilterTab>('All');
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
   const [togglingIds, setTogglingIds] = useState<Record<string, boolean>>({});
   const [reloading, setReloading] = useState(false);
+  const [refreshingRestricted, setRefreshingRestricted] = useState(false);
 
   // Passphrase unlock modal for locked plugins (e.g. spam)
   const [unlockTarget, setUnlockTarget] = useState<PluginRuntimeInfo | null>(null);
@@ -127,6 +153,41 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
   const primaryPrefix = config.cmdPrefix?.[0] || '.';
 
   const plugins = snapshot.plugins;
+  const restrictedChats = snapshot.restrictedChats ?? [];
+  const restrictionsUnlocked = Boolean(config.restrictedChatsUnlocked);
+  const allowedCmdsLabel = RESTRICTED_CHAT_ALLOWED_COMMANDS.map(
+    (cmd) => `${primaryPrefix}${cmd}`,
+  ).join(', ');
+
+  useEffect(() => {
+    if (snapshot.state === 'running' && restrictedChats.length === 0) {
+      void refreshRestrictedChats();
+    }
+  }, [snapshot.state, refreshRestrictedChats]);
+
+  const handleRefreshRestrictedChats = useCallback(async () => {
+    setRefreshingRestricted(true);
+    haptic.light();
+    try {
+      await refreshRestrictedChats();
+    } finally {
+      setRefreshingRestricted(false);
+    }
+  }, [refreshRestrictedChats]);
+
+  const handleOpenRestrictedChat = useCallback(async (chat: RestrictedChatInfo) => {
+    haptic.light();
+    const { primary, fallback } = buildTelegramChatDeepLinks(chat);
+    try {
+      await Linking.openURL(primary);
+    } catch {
+      try {
+        await Linking.openURL(fallback);
+      } catch {
+        // Ignore if no Telegram client or browser can handle link
+      }
+    }
+  }, []);
 
   const filterCounts = useMemo(() => {
     const counts: Record<PluginFilterTab, number> = {
@@ -449,6 +510,139 @@ export function PluginsScreen({ onConfigureSection }: PluginsScreenProps): React
         maxToRenderPerBatch={10}
         windowSize={7}
         removeClippedSubviews
+        ListHeaderComponent={
+          <View
+            style={[
+              styles.restrictedCard,
+              restrictionsUnlocked ? styles.restrictedCardUnlocked : styles.restrictedCardActive,
+            ]}
+          >
+            <View style={styles.restrictedHeader}>
+              <View
+                style={[
+                  styles.restrictedIconBox,
+                  restrictionsUnlocked
+                    ? styles.restrictedIconBoxUnlocked
+                    : styles.restrictedIconBoxActive,
+                ]}
+              >
+                {restrictionsUnlocked ? (
+                  <ShieldCheck size={16} color={colors.mint} />
+                ) : (
+                  <ShieldAlert size={16} color={colors.amber} />
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={styles.restrictedTitleRow}>
+                  <Text style={styles.restrictedTitle}>Restricted Chats Policy</Text>
+                  <StatusPill
+                    label={restrictionsUnlocked ? 'Unlocked' : 'Protected'}
+                    tone={restrictionsUnlocked ? 'mint' : 'amber'}
+                    compact
+                  />
+                </View>
+                <Text style={styles.restrictedSubtitle}>
+                  {restrictionsUnlocked
+                    ? 'Passphrase override active — all enabled plugins work normally'
+                    : `Only ${allowedCmdsLabel} run in restricted chats`}
+                </Text>
+              </View>
+              {snapshot.state === 'running' ? (
+                <Pressable
+                  onPress={() => {
+                    void handleRefreshRestrictedChats();
+                  }}
+                  disabled={refreshingRestricted}
+                  hitSlop={8}
+                  style={styles.restrictedRefreshBtn}
+                  accessibilityLabel="Refresh restricted chats"
+                >
+                  <RefreshCw
+                    size={14}
+                    color={refreshingRestricted ? colors.textMuted : colors.lavender}
+                  />
+                </Pressable>
+              ) : null}
+            </View>
+
+            <Text style={styles.restrictedBody}>
+              {restrictionsUnlocked
+                ? 'Chat restrictions have been unlocked in Settings. You can re-lock them anytime from Settings → Chat Restrictions.'
+                : `Some chats do not allow userbots. To stay compliant, NekoUB ignores all other commands and automations in restricted chats and only allows ${allowedCmdsLabel} in simple mode (react only, brief Done/Fail reply, or one sticker in reply).`}
+            </Text>
+
+            {restrictedChats.length > 0 ? (
+              <View style={styles.restrictedListWrap}>
+                <Text style={styles.restrictedListLabel}>
+                  Restricted chats you&apos;re in ({restrictedChats.length})
+                </Text>
+                {restrictedChats.map((chat) => (
+                  <Pressable
+                    key={chat.chatId}
+                    onPress={() => {
+                      void handleOpenRestrictedChat(chat);
+                    }}
+                    style={({ pressed }) => [
+                      styles.restrictedChatRow,
+                      pressed && styles.restrictedChatRowPressed,
+                    ]}
+                  >
+                    {chat.photoDataUri ? (
+                      <Image
+                        source={{ uri: chat.photoDataUri }}
+                        style={styles.restrictedChatAvatar}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View style={styles.restrictedChatAvatarFallback}>
+                        <Text style={styles.restrictedChatAvatarText}>
+                          {getChatInitials(chat.title)}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.restrictedChatTitle} numberOfLines={1}>
+                        {chat.title}
+                      </Text>
+                      <View style={styles.restrictedChatMetaRow}>
+                        {chat.username ? (
+                          <Text style={styles.restrictedChatUsername} numberOfLines={1}>
+                            @{chat.username}
+                          </Text>
+                        ) : null}
+                        <Text style={styles.restrictedChatId} numberOfLines={1}>
+                          {chat.chatId}
+                        </Text>
+                      </View>
+                    </View>
+                    <ExternalLink size={14} color={colors.lavender} />
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            <View style={styles.restrictedFooter}>
+              <Text style={styles.restrictedFooterHint}>
+                {restrictionsUnlocked
+                  ? 'Manage restriction override in Settings.'
+                  : 'Have the unlock passphrase? Manage in Settings.'}
+              </Text>
+              <Pressable
+                onPress={() => {
+                  haptic.light();
+                  onConfigureSection('restrictions');
+                }}
+                hitSlop={6}
+                style={styles.restrictedSettingsLink}
+              >
+                <Text style={styles.restrictedSettingsLinkText}>
+                  {restrictionsUnlocked ? 'Settings' : 'Unlock'}
+                </Text>
+                <ExternalLink size={12} color={colors.sakura} />
+              </Pressable>
+            </View>
+          </View>
+        }
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <Text style={styles.emptyTitle}>No matching plugins</Text>
@@ -1037,5 +1231,172 @@ const styles = StyleSheet.create({
   },
   modalFooter: {
     gap: spacing.sm,
+  },
+  restrictedCard: {
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    gap: spacing.sm + 2,
+  },
+  restrictedCardActive: {
+    backgroundColor: '#1E1826',
+    borderColor: colors.amberBorder,
+  },
+  restrictedCardUnlocked: {
+    backgroundColor: '#132022',
+    borderColor: colors.mintBorder,
+  },
+  restrictedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm + 2,
+  },
+  restrictedIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restrictedIconBoxActive: {
+    backgroundColor: colors.amberSoft,
+    borderColor: colors.amberBorder,
+  },
+  restrictedIconBoxUnlocked: {
+    backgroundColor: colors.mintSoft,
+    borderColor: colors.mintBorder,
+  },
+  restrictedTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  restrictedTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  restrictedSubtitle: {
+    fontSize: 11.5,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  restrictedRefreshBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: radii.sm,
+    backgroundColor: colors.input,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restrictedBody: {
+    fontSize: 12,
+    lineHeight: 17.5,
+    color: colors.textSecondary,
+  },
+  restrictedListWrap: {
+    gap: spacing.xs + 2,
+    paddingTop: spacing.xs,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  restrictedListLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    color: colors.amber,
+  },
+  restrictedChatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm + 2,
+    backgroundColor: colors.card,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: spacing.sm,
+  },
+  restrictedChatRowPressed: {
+    borderColor: colors.sakuraBorder,
+    backgroundColor: colors.cardElevated,
+  },
+  restrictedChatAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  restrictedChatAvatarFallback: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.lavenderSoft,
+    borderWidth: 1,
+    borderColor: colors.lavenderBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restrictedChatAvatarText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.lavender,
+  },
+  restrictedChatTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  restrictedChatMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+  },
+  restrictedChatUsername: {
+    fontFamily: fontMono,
+    fontSize: 11.5,
+    color: colors.sakura,
+  },
+  restrictedChatId: {
+    fontFamily: fontMono,
+    fontSize: 11,
+    color: colors.textMuted,
+  },
+  restrictedFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingTop: spacing.xs,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  restrictedFooterHint: {
+    flex: 1,
+    fontSize: 11.5,
+    color: colors.textMuted,
+  },
+  restrictedSettingsLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+    backgroundColor: colors.sakuraSoft,
+    borderWidth: 1,
+    borderColor: colors.sakuraBorder,
+  },
+  restrictedSettingsLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.sakura,
   },
 });

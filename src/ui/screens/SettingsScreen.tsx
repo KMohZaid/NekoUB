@@ -36,10 +36,16 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Unlock,
   Upload,
   UserCircle,
   X,
 } from 'lucide-react-native';
+import {
+  RESTRICTED_CHAT_ALLOWED_COMMANDS,
+  RESTRICTED_CHAT_IDS,
+  verifyRestrictedChatsPassphrase,
+} from '../../engine/chat-restrictions';
 import type { LogLevel, NekoConfig, UpdateCheckIntervalHours } from '../../engine/types';
 import {
   LOG_LEVELS,
@@ -118,12 +124,14 @@ export function SettingsScreen(): React.JSX.Element {
     requestBatteryExemption,
     openAppSettings,
     checkForUpdatesNow,
+    resetUsageNotice,
     settingsTargetSection,
     jumpToSettingsSection,
   } = useEngine();
 
   const scrollRef = useRef<ScrollView | null>(null);
   const sectionOffsets = useRef<Partial<Record<SettingsSectionId, number>>>({});
+  const pendingScrollTargetRef = useRef<SettingsSectionId | null>(null);
   const alertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevConfigRef = useRef<NekoConfig>(config);
 
@@ -150,6 +158,18 @@ export function SettingsScreen(): React.JSX.Element {
   const [importJsonText, setImportJsonText] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+
+  // Restricted Chats Passphrase Unlock Modal
+  const [restrictionsModalOpen, setRestrictionsModalOpen] = useState(false);
+  const [restrictionsPassphrase, setRestrictionsPassphrase] = useState('');
+  const [restrictionsPassphraseError, setRestrictionsPassphraseError] = useState<string | null>(
+    null,
+  );
+  const [unlockingRestrictions, setUnlockingRestrictions] = useState(false);
+
+  const expectedRestrictedChatsHash =
+    (Constants.expoConfig?.extra as { restrictedChatsPassphraseHash?: string } | undefined)
+      ?.restrictedChatsPassphraseHash ?? '';
 
   useEffect(() => {
     return () => {
@@ -196,7 +216,10 @@ export function SettingsScreen(): React.JSX.Element {
     setHighlightedSection(target);
     const y = sectionOffsets.current[target];
     if (typeof y === 'number') {
+      pendingScrollTargetRef.current = null;
       scrollRef.current?.scrollTo({ y: Math.max(0, y - 16), animated: true });
+    } else {
+      pendingScrollTargetRef.current = target;
     }
     setTimeout(() => setHighlightedSection((cur) => (cur === target ? null : cur)), 2400);
   }, []);
@@ -463,6 +486,60 @@ export function SettingsScreen(): React.JSX.Element {
     );
   };
 
+  const handleConfirmUnlockRestrictions = async () => {
+    if (!expectedRestrictedChatsHash) {
+      setRestrictionsPassphraseError('This build does not have a chat restriction passphrase configured.');
+      haptic.error();
+      return;
+    }
+    if (!restrictionsPassphrase.trim()) {
+      setRestrictionsPassphraseError('Enter the unlock passphrase.');
+      haptic.warning();
+      return;
+    }
+    if (!verifyRestrictedChatsPassphrase(restrictionsPassphrase, expectedRestrictedChatsHash)) {
+      setRestrictionsPassphraseError('Incorrect passphrase.');
+      haptic.error();
+      return;
+    }
+
+    setUnlockingRestrictions(true);
+    try {
+      await updateConfig({ restrictedChatsUnlocked: true });
+      haptic.success();
+      setRestrictionsModalOpen(false);
+      setRestrictionsPassphrase('');
+      setRestrictionsPassphraseError(null);
+      showFloatingAlert(
+        {
+          tone: 'success',
+          title: 'Chat restrictions unlocked',
+          messages: [
+            'All enabled commands can now run in restricted chats. Re-lock anytime from Settings.',
+          ],
+        },
+        3000,
+      );
+    } finally {
+      setUnlockingRestrictions(false);
+    }
+  };
+
+  const handleRelockRestrictions = async () => {
+    haptic.medium();
+    await updateConfig({ restrictedChatsUnlocked: false });
+    showFloatingAlert(
+      {
+        tone: 'success',
+        title: 'Chat restrictions re-locked',
+        messages: [
+          'Restricted chats are again limited to .todo, .kang, and .sticker in simple mode.',
+        ],
+      },
+      2600,
+    );
+  };
+
   const handleExportSettings = async () => {
     const json = exportSettingsToJson(config);
     await Clipboard.setStringAsync(json);
@@ -552,7 +629,12 @@ export function SettingsScreen(): React.JSX.Element {
 
   const registerSection =
     (id: SettingsSectionId) => (e: { nativeEvent: { layout: { y: number } } }) => {
-      sectionOffsets.current[id] = e.nativeEvent.layout.y;
+      const y = e.nativeEvent.layout.y;
+      sectionOffsets.current[id] = y;
+      if (pendingScrollTargetRef.current === id) {
+        pendingScrollTargetRef.current = null;
+        scrollRef.current?.scrollTo({ y: Math.max(0, y - 16), animated: true });
+      }
     };
 
   return (
@@ -851,7 +933,113 @@ export function SettingsScreen(): React.JSX.Element {
           </View>
         ) : null}
 
-        {/* 3. SHARING ACCOUNT ACCESS (Hidden Access Tab Gate) */}
+        {/* 3. CHAT RESTRICTIONS OVERRIDE */}
+        <View onLayout={registerSection('restrictions')}>
+          <GroupTitle
+            icon={
+              config.restrictedChatsUnlocked ? (
+                <Unlock size={16} color={colors.mint} />
+              ) : (
+                <ShieldAlert size={16} color={colors.amber} />
+              )
+            }
+            title="Chat Restrictions"
+            right={
+              <StatusPill
+                label={config.restrictedChatsUnlocked ? 'Unlocked' : 'Protected'}
+                tone={config.restrictedChatsUnlocked ? 'mint' : 'amber'}
+                compact
+              />
+            }
+          />
+          <Card
+            accent={
+              highlightedSection === 'restrictions'
+                ? 'sakura'
+                : config.restrictedChatsUnlocked
+                  ? 'mint'
+                  : 'none'
+            }
+            style={styles.card}
+          >
+            <View
+              style={
+                config.restrictedChatsUnlocked
+                  ? styles.mintInfoBox
+                  : styles.amberWarningBox
+              }
+            >
+              {config.restrictedChatsUnlocked ? (
+                <ShieldCheck size={16} color={colors.mint} style={{ marginTop: 1 }} />
+              ) : (
+                <Lock size={16} color={colors.amber} style={{ marginTop: 1 }} />
+              )}
+              <Text
+                style={
+                  config.restrictedChatsUnlocked
+                    ? styles.mintInfoText
+                    : styles.amberWarningText
+                }
+              >
+                {config.restrictedChatsUnlocked
+                  ? `Passphrase override is active for ${RESTRICTED_CHAT_IDS.length} hardcoded restricted chat(s). All enabled plugins and commands are permitted there.`
+                  : `To comply with anti-userbot chats, ${RESTRICTED_CHAT_IDS.length} hardcoded restricted chat(s) only allow ${RESTRICTED_CHAT_ALLOWED_COMMANDS.map((c) => `.${c}`).join(', ')} in simple mode (react, Done/Fail reply, or single sticker). Enter the passphrase to unlock full commands.`}
+              </Text>
+            </View>
+
+            {config.restrictedChatsUnlocked ? (
+              <Button
+                label="Re-Lock Chat Restrictions"
+                variant="outline"
+                compact
+                icon={<Lock size={14} color={colors.textSecondary} />}
+                onPress={handleRelockRestrictions}
+                fullWidth
+              />
+            ) : (
+              <Button
+                label="Unlock Chat Restrictions (Passphrase)"
+                variant="secondary"
+                compact
+                icon={<Unlock size={14} color={colors.lavender} />}
+                onPress={() => {
+                  haptic.light();
+                  setRestrictionsPassphrase('');
+                  setRestrictionsPassphraseError(null);
+                  setRestrictionsModalOpen(true);
+                }}
+                fullWidth
+              />
+            )}
+
+            <Divider />
+
+            <View style={styles.permTitleLine}>
+              <Text style={styles.subGroupHeading}>Usage & Risk Notice</Text>
+              <StatusPill
+                label={config.usageNoticeAccepted ? 'Accepted' : 'Pending'}
+                tone={config.usageNoticeAccepted ? 'mint' : 'amber'}
+                compact
+              />
+            </View>
+            <Text style={styles.helperIntro}>
+              Reset the one-time &quot;Run me if you can handle the risk&quot; usage notice to view it again immediately.
+            </Text>
+            <Button
+              label="Reset Usage Notice"
+              variant="outline"
+              compact
+              icon={<RotateCcw size={13} color={colors.textSecondary} />}
+              onPress={() => {
+                haptic.light();
+                void resetUsageNotice();
+              }}
+              fullWidth
+            />
+          </Card>
+        </View>
+
+        {/* 4. SHARING ACCOUNT ACCESS (Hidden Access Tab Gate) */}
         <View>
           <GroupTitle
             icon={<ShieldAlert size={16} color={colors.coral} />}
@@ -1126,6 +1314,43 @@ export function SettingsScreen(): React.JSX.Element {
           </View>
         </View>
       ) : null}
+
+      {/* Unlock Chat Restrictions Passphrase Modal */}
+      <ModalSheet
+        visible={restrictionsModalOpen}
+        title="Unlock Chat Restrictions"
+        subtitle="Passphrase required to bypass hardcoded chat limits"
+        onClose={() => setRestrictionsModalOpen(false)}
+        footer={
+          <Button
+            label="Unlock Restrictions"
+            variant="primary"
+            loading={unlockingRestrictions}
+            icon={<Unlock size={14} color={colors.textInverse} />}
+            onPress={handleConfirmUnlockRestrictions}
+            fullWidth
+          />
+        }
+      >
+        <Text style={styles.helperIntro}>
+          Restricted chats normally limit NekoUB to {RESTRICTED_CHAT_ALLOWED_COMMANDS.map((c) => `.${c}`).join(', ')} in simple mode so it does not violate anti-userbot rules. Enter the passphrase to disable these restrictions on this device.
+        </Text>
+        <FieldInput
+          label="Restrictions Passphrase"
+          value={restrictionsPassphrase}
+          onChangeText={(v) => {
+            setRestrictionsPassphrase(v);
+            if (restrictionsPassphraseError) setRestrictionsPassphraseError(null);
+          }}
+          placeholder="Enter passphrase..."
+          error={restrictionsPassphraseError}
+          secret
+          mono
+          autoCapitalize="none"
+          autoCorrect={false}
+          containerStyle={{ marginBottom: 0 }}
+        />
+      </ModalSheet>
 
       {/* Import Settings JSON Modal */}
       <ModalSheet
@@ -1423,6 +1648,23 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     color: colors.amber,
+  },
+  mintInfoBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    backgroundColor: colors.mintSoft,
+    borderColor: colors.mintBorder,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    padding: spacing.sm + 2,
+    marginBottom: spacing.md,
+  },
+  mintInfoText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.mint,
   },
   fieldLabelStandalone: {
     fontSize: 12.5,

@@ -160,12 +160,18 @@ export interface EngineContextValue {
 
   refreshStats: () => Promise<void>;
   refreshPermissions: () => Promise<void>;
+  refreshRestrictedChats: () => Promise<void>;
   requestBatteryExemption: () => Promise<void>;
   requestAllFilesAccess: () => Promise<void>;
   requestMediaPermissions: () => Promise<void>;
   requestNotificationsPermission: () => Promise<void>;
   openAppSettings: () => Promise<void>;
   clearLogs: () => void;
+
+  usageNoticeVisible: boolean;
+  acceptUsageNotice: () => Promise<void>;
+  remindUsageNoticeLater: () => void;
+  resetUsageNotice: () => Promise<void>;
 
   checkForUpdatesNow: () => Promise<void>;
   downloadAndInstallUpdate: () => Promise<void>;
@@ -236,6 +242,7 @@ export function EngineProvider({
   const [appUpdate, setAppUpdate] = useState<AppUpdateState>(INITIAL_UPDATE_STATE);
   const [settingsTargetSection, setSettingsTargetSection] =
     useState<SettingsSectionId | null>(null);
+  const [usageNoticeSnoozed, setUsageNoticeSnoozed] = useState(false);
   const updateStateRef = useRef<AppUpdateState>(INITIAL_UPDATE_STATE);
   updateStateRef.current = appUpdate;
 
@@ -636,6 +643,7 @@ export function EngineProvider({
         customApi: params.customApi,
         sessionString: params.sessionString,
         accountProfile: params.profile,
+        cachedRestrictedChats: [],
       });
       await engine.stores.settings.applyAccountDefaults(params.profile);
       await ensureAndroidNotificationPermission();
@@ -659,6 +667,7 @@ export function EngineProvider({
           customApi: params.customApi,
           sessionString: params.sessionString,
           accountProfile: profile,
+          cachedRestrictedChats: [],
         });
         await engine.stores.settings.applyAccountDefaults(profile);
         await ensureAndroidNotificationPermission();
@@ -714,10 +723,15 @@ export function EngineProvider({
       await engine.stores.settings.update({
         sessionString: '',
         accountProfile: null,
+        cachedRestrictedChats: [],
       });
       await refreshStats();
     }
   }, [engine, refreshStats]);
+
+  const refreshRestrictedChats = useCallback(async () => {
+    await engine.refreshRestrictedChats?.().catch(() => {});
+  }, [engine]);
 
   const requestBatteryExemption = useCallback(async () => {
     await engine.native.foregroundService.requestBatteryOptimizationExemption();
@@ -759,6 +773,20 @@ export function EngineProvider({
   const clearLogs = useCallback(() => {
     engine.clearLogs();
     setLogs([]);
+  }, [engine]);
+
+  const acceptUsageNotice = useCallback(async () => {
+    await engine.stores.settings.update({ usageNoticeAccepted: true });
+    setUsageNoticeSnoozed(false);
+  }, [engine]);
+
+  const remindUsageNoticeLater = useCallback(() => {
+    setUsageNoticeSnoozed(true);
+  }, []);
+
+  const resetUsageNotice = useCallback(async () => {
+    await engine.stores.settings.update({ usageNoticeAccepted: false });
+    setUsageNoticeSnoozed(false);
   }, [engine]);
 
   const checkForUpdatesNow = useCallback(async () => {
@@ -946,6 +974,8 @@ export function EngineProvider({
   }, [engine]);
 
   const isAuthorized = Boolean(config.sessionString && config.sessionString.trim().length > 0);
+  const usageNoticeVisible =
+    ready && isAuthorized && !config.usageNoticeAccepted && !usageNoticeSnoozed;
 
   const value = useMemo<EngineContextValue>(
     () => ({
@@ -972,12 +1002,17 @@ export function EngineProvider({
       loginWithSessionString,
       refreshStats,
       refreshPermissions,
+      refreshRestrictedChats,
       requestBatteryExemption,
       requestAllFilesAccess,
       requestMediaPermissions,
       requestNotificationsPermission,
       openAppSettings,
       clearLogs,
+      usageNoticeVisible,
+      acceptUsageNotice,
+      remindUsageNoticeLater,
+      resetUsageNotice,
       checkForUpdatesNow,
       downloadAndInstallUpdate,
       cancelUpdateDownload,
@@ -1009,12 +1044,17 @@ export function EngineProvider({
       loginWithSessionString,
       refreshStats,
       refreshPermissions,
+      refreshRestrictedChats,
       requestBatteryExemption,
       requestAllFilesAccess,
       requestMediaPermissions,
       requestNotificationsPermission,
       openAppSettings,
       clearLogs,
+      usageNoticeVisible,
+      acceptUsageNotice,
+      remindUsageNoticeLater,
+      resetUsageNotice,
       checkForUpdatesNow,
       downloadAndInstallUpdate,
       cancelUpdateDownload,

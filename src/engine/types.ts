@@ -107,6 +107,15 @@ export interface TelegramUserProfile {
   photoDataUri?: string | null;
 }
 
+export interface RestrictedChatInfo {
+  chatId: number;
+  title: string;
+  username: string | null;
+  /** Cached JPEG data URI (`data:image/jpeg;base64,...`) of the chat's profile photo. */
+  photoDataUri: string | null;
+  chatType: string;
+}
+
 export interface INekoAuthClient {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
@@ -231,6 +240,7 @@ export interface NekoClient {
   exportSession(): Promise<string>;
   getMe(forceRefresh?: boolean): Promise<TelegramUserProfile>;
   getMyProfilePhotoDataUri?(): Promise<string | null>;
+  getJoinedRestrictedChats?(chatIds: readonly number[]): Promise<RestrictedChatInfo[]>;
   getPrimaryDcId(): Promise<number>;
 
   // --- Update & Connection Subscriptions (returns unsubscribe fn) ---
@@ -421,6 +431,10 @@ export interface NekoConfig {
   enabledPlugins: Record<string, boolean>;
   /** Passphrase-unlocked restricted plugins (e.g. spam). Not imported from JSON backups. */
   unlockedPlugins: Record<string, boolean>;
+  /** Passphrase-unlocked override for hardcoded restricted chats. Not imported from JSON backups. */
+  restrictedChatsUnlocked: boolean;
+  /** Cached metadata of hardcoded restricted chats that the logged-in account is currently a member of. */
+  cachedRestrictedChats: RestrictedChatInfo[];
 
   // --- AI (.ai / .ask) ---
   aiProviders: AiProviderConfig[];
@@ -442,6 +456,8 @@ export interface NekoConfig {
 
   // --- Access Sharing Tab Gate ---
   accessSharingEnabled: boolean;
+  /** Whether the user has accepted the one-time risk & usage notice dialog. */
+  usageNoticeAccepted: boolean;
 
   // --- TTS & Voice (.say / .tts / .vn) ---
   ttsDefaultVoice: string;
@@ -495,6 +511,7 @@ export const DEFAULT_NEKO_CONFIG: NekoConfig = {
   aggressiveKeepAlive: true,
   allowShellExec: true,
   accessSharingEnabled: false,
+  usageNoticeAccepted: false,
 
   enabledPlugins: {
     demo: false,
@@ -506,6 +523,8 @@ export const DEFAULT_NEKO_CONFIG: NekoConfig = {
     web: false,
   },
   unlockedPlugins: {},
+  restrictedChatsUnlocked: false,
+  cachedRestrictedChats: [],
 
   aiProviders: [],
   aiSystemPrompt: 'You are a helpful, concise assistant.',
@@ -775,6 +794,8 @@ export interface PluginContext {
   readonly options: ParsedOptions;
   readonly actorIsOwner: boolean;
   readonly accessRoute: AccessRoute;
+  /** True when the current chat is in the hardcoded restricted list and restrictions are locked. */
+  readonly isRestrictedChat?: boolean;
   readonly config: NekoConfig;
   readonly native: INekoNativeBridge;
 
@@ -1091,6 +1112,7 @@ export interface EngineSnapshot {
   runningTaskCount: number;
   lastError: string | null;
   plugins: PluginRuntimeInfo[];
+  restrictedChats: RestrictedChatInfo[];
 }
 
 export interface TelemetryStore {
@@ -1137,8 +1159,9 @@ export interface INekoEngine {
   listRunningTasks(): RunningTaskEntry[];
   killAllTasks(): Promise<RunningTaskEntry[]>;
 
-  // Logs
+  // Logs & Restricted Chats
   hydrateTelemetry?(): Promise<void>;
+  refreshRestrictedChats?(): Promise<RestrictedChatInfo[]>;
   log(level: LogLevel, logger: string, message: string, meta?: Record<string, unknown>): void;
   getRecentLogs(limit?: number): LogEntry[];
   clearLogs(): void;

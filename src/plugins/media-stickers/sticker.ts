@@ -16,6 +16,7 @@ import type {
   StickerSet,
   tl,
 } from '@mtcute/core';
+import { isChatRestricted } from '../../engine/chat-restrictions';
 import type {
   NekoClient,
   NekoConfig,
@@ -1897,6 +1898,10 @@ export function createStickerPlugin(): Plugin {
     }
   }
 
+  function isRestrictedContext(ctx: PluginContext): boolean {
+    return ctx.isRestrictedChat ?? isChatRestricted(ctx.chatId, ctx.config);
+  }
+
   async function sendResultFeedback(
     ctx: PluginContext,
     commandMessage: Message,
@@ -2169,7 +2174,12 @@ export function createStickerPlugin(): Plugin {
 
         // Immediate reaction feedback before post-ack index sync
         if (!added) {
-          await sendResultFeedback(ctx, commandMessage, '🤬', 'Duplicate');
+          await sendResultFeedback(
+            ctx,
+            commandMessage,
+            '🤬',
+            isRestrictedContext(ctx) ? 'Fail' : 'Duplicate',
+          );
           ctx.log(
             'INFO',
             `[KANG] Finished: duplicate already in ${packShortName} (${formatElapsedSec(kangStartMs)})`,
@@ -2534,8 +2544,13 @@ export function createStickerPlugin(): Plugin {
           },
         ],
         handler: async (ctx: PluginContext) => {
+          const restricted = isRestrictedContext(ctx);
           const reply = await ctx.getReply();
           if (!reply) {
+            if (restricted) {
+              await sendResultFeedback(ctx, ctx.message, '👎', 'Fail');
+              return;
+            }
             await ctx.respond(
               'Reply to a sticker, image, GIF, or video to kang it.',
             );
@@ -2544,6 +2559,10 @@ export function createStickerPlugin(): Plugin {
 
           const classified = classifyMessageMedia(reply);
           if (!classified) {
+            if (restricted) {
+              await sendResultFeedback(ctx, ctx.message, '👎', 'Fail');
+              return;
+            }
             await ctx.respond(
               'Unsupported media. Reply to a sticker, image, GIF, or video.',
             );
@@ -2583,6 +2602,11 @@ export function createStickerPlugin(): Plugin {
               );
             } catch (err) {
               const name = err instanceof Error ? err.name : 'Error';
+              if (restricted) {
+                ctx.log('WARNING', `[KANG] Couldn't resolve theme "${theme}": ${name}`);
+                await sendResultFeedback(ctx, ctx.message, '👎', 'Fail');
+                return;
+              }
               await ctx.client.replyText(
                 ctx.message,
                 `Couldn't resolve theme \`${theme}\`: ${name}`,
@@ -2597,6 +2621,11 @@ export function createStickerPlugin(): Plugin {
               target = null;
             }
             if (!target) {
+              if (restricted) {
+                ctx.log('WARNING', `[KANG] Couldn't find pack matching "${packRef}"`);
+                await sendResultFeedback(ctx, ctx.message, '👎', 'Fail');
+                return;
+              }
               await ctx.client.replyText(
                 ctx.message,
                 `Couldn't find a pack matching \`${packRef}\`. Use \`-t ${packRef}\` to select or create a themed pack.`,
@@ -2609,6 +2638,10 @@ export function createStickerPlugin(): Plugin {
           const userEmojis = extractEmojis(emojiText);
           if (userEmojis.length === 0) {
             if (emojiText.trim()) {
+              if (restricted) {
+                await sendResultFeedback(ctx, ctx.message, '👎', 'Fail');
+                return;
+              }
               await ctx.client.replyText(
                 ctx.message,
                 'no emoji huh, its fine but not recommended. try again',
@@ -2635,6 +2668,10 @@ export function createStickerPlugin(): Plugin {
               if (!combined.includes(e)) combined.push(e);
             }
             if (combined.length > MAX_EMOJI_COUNT) {
+              if (restricted) {
+                await sendResultFeedback(ctx, ctx.message, '👎', 'Fail');
+                return;
+              }
               await ctx.client.replyText(
                 ctx.message,
                 `Too many emojis (${combined.length}/${MAX_EMOJI_COUNT}). Sticker has ${stickerEmojis.length}, you added ${userEmojis.length}.`,
@@ -2644,6 +2681,10 @@ export function createStickerPlugin(): Plugin {
             finalEmojiStr = combined.join('');
           } else {
             if (userEmojis.length > MAX_EMOJI_COUNT) {
+              if (restricted) {
+                await sendResultFeedback(ctx, ctx.message, '👎', 'Fail');
+                return;
+              }
               await ctx.client.replyText(
                 ctx.message,
                 `Too many emojis (${userEmojis.length}/${MAX_EMOJI_COUNT}).`,
@@ -2912,8 +2953,13 @@ export function createStickerPlugin(): Plugin {
         ],
         ownerOnly: true,
         handler: async (ctx: PluginContext) => {
+          const restricted = isRestrictedContext(ctx);
           const reply = await ctx.getReply();
           if (!reply) {
+            if (restricted) {
+              await sendResultFeedback(ctx, ctx.message, '👎', 'Fail');
+              return;
+            }
             await ctx.respond(
               'Reply to a sticker, image, GIF, or video with `.sticker`.',
               { parseMode: 'markdown' },
@@ -2922,6 +2968,10 @@ export function createStickerPlugin(): Plugin {
           }
           const classified = classifyMessageMedia(reply);
           if (!classified) {
+            if (restricted) {
+              await sendResultFeedback(ctx, ctx.message, '👎', 'Fail');
+              return;
+            }
             await ctx.respond(
               'Unsupported media. Reply to a sticker, image, GIF, or video.',
             );
@@ -2938,7 +2988,11 @@ export function createStickerPlugin(): Plugin {
               await ctx.client.sendSticker(ctx.chatId, classified.sticker.fileId, {
                 replyTo: reply.id,
               });
-              await sendResultFeedback(ctx, ctx.message, '👍', 'Done');
+              if (restricted) {
+                await ctx.react('👍', ctx.message).catch(() => false);
+              } else {
+                await sendResultFeedback(ctx, ctx.message, '👍', 'Done');
+              }
               ctx.log(
                 'INFO',
                 `[STICKER] .sticker finished: resent sticker in ${formatElapsedSec(cmdStartMs)}`,
@@ -2947,6 +3001,10 @@ export function createStickerPlugin(): Plugin {
             }
 
             if (!ctx.native.media.isAvailable) {
+              if (restricted) {
+                await sendResultFeedback(ctx, ctx.message, '💔', 'Fail');
+                return;
+              }
               await sendResultFeedback(ctx, ctx.message, '💔', 'Unavailable');
               await ctx.respond(
                 '❌ Native Android media/FFmpeg bridge is unavailable on this device.',
@@ -3026,7 +3084,11 @@ export function createStickerPlugin(): Plugin {
               );
             });
 
-            await sendResultFeedback(ctx, ctx.message, '👍', 'Done');
+            if (restricted) {
+              await ctx.react('👍', ctx.message).catch(() => false);
+            } else {
+              await sendResultFeedback(ctx, ctx.message, '👍', 'Done');
+            }
             ctx.log(
               'INFO',
               `[STICKER] .sticker finished in ${formatElapsedSec(cmdStartMs)}`,
@@ -3038,6 +3100,10 @@ export function createStickerPlugin(): Plugin {
               'ERROR',
               `[STICKER] .sticker failed after ${formatElapsedSec(cmdStartMs)}: ${msg}`,
             );
+            if (restricted) {
+              await sendResultFeedback(ctx, ctx.message, '💔', 'Fail');
+              return;
+            }
             await ctx.react('💔', ctx.message).catch(() => false);
             await ctx.respond(`Could not create sticker: ${name}: ${msg}`);
           }

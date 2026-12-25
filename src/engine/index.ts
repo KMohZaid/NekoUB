@@ -45,6 +45,16 @@ export {
   type AuthorizeCommandParams,
 } from './access-policy';
 export {
+  RESTRICTED_CHAT_ALLOWED_COMMANDS,
+  RESTRICTED_CHAT_IDS,
+  buildTelegramChatDeepLinks,
+  canRunCommandInChat,
+  isChatRestricted,
+  isCommandAllowedInRestrictedChat,
+  isHardcodedRestrictedChat,
+  verifyRestrictedChatsPassphrase,
+} from './chat-restrictions';
+export {
   OptionParseError,
   createParsedOptions,
   extractRawTail,

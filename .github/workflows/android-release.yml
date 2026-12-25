@@ -152,12 +152,14 @@ jobs:
         env:
           CI: '1'
           NEKOUB_LOCKED_PLUGIN_PASSPHRASE: ${{ secrets.NEKOUB_LOCKED_PLUGIN_PASSPHRASE }}
+          NEKOUB_RESTRICTED_CHATS_PASSPHRASE: ${{ secrets.NEKOUB_RESTRICTED_CHATS_PASSPHRASE }}
         run: npx expo prebuild --platform android --no-install
 
       - name: Build Signed ARM64 Release APK
         env:
           CI: '1'
           NEKOUB_LOCKED_PLUGIN_PASSPHRASE: ${{ secrets.NEKOUB_LOCKED_PLUGIN_PASSPHRASE }}
+          NEKOUB_RESTRICTED_CHATS_PASSPHRASE: ${{ secrets.NEKOUB_RESTRICTED_CHATS_PASSPHRASE }}
           NEKOUB_KEYSTORE_PATH: ${{ runner.temp }}/nekoub-release.keystore
           NEKOUB_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           NEKOUB_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

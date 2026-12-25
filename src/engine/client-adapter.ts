@@ -29,6 +29,7 @@ import type {
   EditMessageParams,
   NekoClient,
   ParseMode,
+  RestrictedChatInfo,
   SendDocumentParams,
   SendMessageParams,
   SendVoiceParams,
@@ -236,6 +237,85 @@ export class MtcuteClientAdapter implements NekoClient {
     } catch {
       return null;
     }
+  }
+
+  async getJoinedRestrictedChats(chatIds: readonly number[]): Promise<RestrictedChatInfo[]> {
+    if (!chatIds.length) return [];
+
+    const remaining = new Set<number>(chatIds);
+    const matched = new Map<number, Chat>();
+
+    // Pass 1: fast lookup for peers already cached in SQLite peer storage
+    for (const chatId of chatIds) {
+      try {
+        const chat = await this.raw.getChat(chatId);
+        if (chat.isMember && !chat.isBanned) {
+          matched.set(chatId, chat);
+          remaining.delete(chatId);
+        } else if (!chat.isMin) {
+          remaining.delete(chatId);
+        }
+      } catch {
+        // Peer accessHash not cached yet — fall through to Pass 2 dialog scan
+      }
+    }
+
+    // Pass 2: scan active + archived dialogs to discover membership & cache access hashes
+    if (remaining.size > 0) {
+      try {
+        for await (const dialog of this.raw.iterDialogs({
+          archived: 'keep',
+          chunkSize: 100,
+          limit: 1500,
+        })) {
+          const peer = dialog.peer;
+          if (peer.type !== 'chat') continue;
+          if (!remaining.has(peer.id)) continue;
+          if (peer.isMember && !peer.isBanned) {
+            matched.set(peer.id, peer);
+          }
+          remaining.delete(peer.id);
+          if (remaining.size === 0) break;
+        }
+      } catch {
+        // Return whatever was resolved in Pass 1
+      }
+    }
+
+    // Pass 3: enrich matched chats with title, username, and small profile photo data URI
+    const results: RestrictedChatInfo[] = [];
+    for (const chatId of chatIds) {
+      const chat = matched.get(chatId);
+      if (!chat) continue;
+
+      let photoDataUri: string | null = null;
+      try {
+        const photoLoc = chat.photo?.small ?? chat.photo?.big;
+        if (photoLoc) {
+          const bytes = await this.raw.downloadAsBuffer(photoLoc);
+          if (bytes && bytes.length > 0) {
+            photoDataUri = `data:image/jpeg;base64,${encodeBytesToBase64(bytes)}`;
+          }
+        }
+      } catch {
+        photoDataUri = null;
+      }
+
+      const username =
+        chat.username ??
+        chat.usernames?.find((u) => u.active)?.username ??
+        null;
+
+      results.push({
+        chatId: chat.id,
+        title: chat.title || chat.displayName || String(chat.id),
+        username,
+        photoDataUri,
+        chatType: chat.chatType,
+      });
+    }
+
+    return results;
   }
 
   async getPrimaryDcId(): Promise<number> {

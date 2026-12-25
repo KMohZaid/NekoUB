@@ -5,6 +5,7 @@
  * Zero React / React Native imports (portable engine code).
  */
 import type { Message, Peer } from '@mtcute/core';
+import { isChatRestricted } from '../../engine/chat-restrictions';
 import type {
   AutomationKind,
   AutomationRule,
@@ -700,7 +701,11 @@ export async function runSchedulerTick(
 
     if (nowUnixSeconds < rule.nextRun) continue;
 
-    if (nowUnixSeconds - rule.nextRun <= MISSED_WINDOW) {
+    const currentConfig = host.engine?.stores?.settings?.get?.() ?? host.config;
+    if (
+      nowUnixSeconds - rule.nextRun <= MISSED_WINDOW &&
+      !isChatRestricted(rule.chatId, currentConfig)
+    ) {
       try {
         await sendAutomationOutput(
           host.client,

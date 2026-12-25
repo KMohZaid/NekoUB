@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react-native';
 import type { SettingsSectionId } from '../constants/presets';
+import { UsageNoticeModal } from '../components/UsageNoticeModal';
 import { useEngine } from '../context/EngineContext';
 import { AuthWizardScreen } from '../screens/AuthWizardScreen';
 import { DashboardScreen } from '../screens/DashboardScreen';
@@ -61,7 +62,17 @@ const MAIN_TABS: readonly TabConfig[] = [
  * - Renders custom zero-lag Twilight Neko Bottom Tab bar when authorized
  */
 export function AppNavigator(): React.JSX.Element {
-  const { ready, bootError, isAuthorized, snapshot, config, jumpToSettingsSection } = useEngine();
+  const {
+    ready,
+    bootError,
+    isAuthorized,
+    snapshot,
+    config,
+    jumpToSettingsSection,
+    usageNoticeVisible,
+    acceptUsageNotice,
+    remindUsageNoticeLater,
+  } = useEngine();
   const [activeTab, setActiveTab] = useState<MainTabId>('Home');
   const insets = useSafeAreaInsets();
 
@@ -170,6 +181,12 @@ export function AppNavigator(): React.JSX.Element {
           );
         })}
       </View>
+      {/* One-time Risk & Usage Notice Dialog */}
+      <UsageNoticeModal
+        visible={usageNoticeVisible}
+        onAccept={acceptUsageNotice}
+        onRemindLater={remindUsageNoticeLater}
+      />
     </View>
   );
 }

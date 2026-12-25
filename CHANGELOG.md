@@ -2,6 +2,13 @@
 
 All notable changes to **NekoUB (Android)** are documented in this file.
 
+## [3.0.3] - 2026-12-25
+- Added built-in protection for chats that strictly disallow userbots (including `-1001030085238`): by default, all other commands and automations are ignored there, and only `.todo`, `.kang`, and `.sticker` are handled.
+- Kept `.todo`, `.kang`, and `.sticker` minimal inside restricted chats so they only react, send a short Done/Fail reply if reactions are off, or reply with a single sticker instead of verbose bot messages or lists.
+- Added a Restricted Chats Policy banner at the top of the Plugins tab; if your account is a member of any restricted chat, it lists each chat with its photo, title, username, and ID, and tapping a chat opens it directly in Telegram.
+- Added a Chat Restrictions section in Settings where you can unlock or re-lock restricted chat limits using the unlock passphrase.
+- Added a one-time "Run me if you can handle the risk" usage notice popup explaining responsible use, how to report strict anti-userbot chats to Zaidu (`@SaudagarAli`), a short reading timer before accepting, a Remind Me Later option, and a Reset Usage Notice button in Settings.
+
 ## [3.0.2] - 2026-12-25
 - The Home account card now displays your real Telegram profile photo (cached locally so it still shows when the userbot is stopped), with a clean initials avatar fallback if your account has no profile photo.
 - Moved the NekoUB app icon to the top-left header right beside the NekoUB title for a cleaner dashboard layout.
